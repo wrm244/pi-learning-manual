@@ -13,7 +13,22 @@ export default withMermaid(
     lastUpdated: true,
     head: [
       ["link", { rel: "icon", href: "/pi-learning-manual/pi-mark.svg" }],
-      ["meta", { name: "theme-color", content: "#6366f1" }],
+      [
+        "meta",
+        {
+          name: "theme-color",
+          media: "(prefers-color-scheme: light)",
+          content: "#f2f3ee"
+        }
+      ],
+      [
+        "meta",
+        {
+          name: "theme-color",
+          media: "(prefers-color-scheme: dark)",
+          content: "#090d14"
+        }
+      ],
       ["meta", { name: "color-scheme", content: "light dark" }],
       ["meta", { property: "og:type", content: "website" }],
       ["meta", { property: "og:title", content: "Pi 学习手册" }],

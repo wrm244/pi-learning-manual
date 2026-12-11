@@ -1,289 +1,510 @@
 <script setup lang="ts">
 import { withBase } from "vitepress";
 
+const phases = [
+  {
+    number: "01",
+    label: "语言",
+    title: "JavaScript 与 TypeScript",
+    description: "先能读懂变量、函数、模块、Promise 和异步代码。",
+    range: "03—19",
+    link: "/guide/04-js-first-steps"
+  },
+  {
+    number: "02",
+    label: "进程",
+    title: "Node.js 与工程化",
+    description: "进入进程、文件、流、HTTP、测试和 monorepo。",
+    range: "20—34",
+    link: "/guide/20-node-process-event-loop"
+  },
+  {
+    number: "03",
+    label: "循环",
+    title: "Agent 运行原理",
+    description: "沿着消息、工具调用、上下文和 Session 建立闭环。",
+    range: "40—49",
+    link: "/guide/43-agent-loop-trace"
+  },
+  {
+    number: "04",
+    label: "源码",
+    title: "Pi 与全栈实战",
+    description: "读核心包，再写工具、扩展、MCP 与完整应用。",
+    range: "50—87",
+    link: "/guide/52-coding-agent-startup"
+  }
+];
+
 const routes = [
   {
-    label: "零基础",
-    title: "先把语言和运行时补齐",
-    description: "从变量、闭包、Promise 讲到文件、流、子进程和 HTTP。每章只引入一个机制。",
-    sequence: "03 → 04 → 10 → 20",
-    link: "/guide/00-roadmap",
-    tone: "blue"
+    number: "01",
+    label: "完整路线",
+    title: "从第一行 JavaScript 读到 Agent 源码",
+    description: "适合时间充足、想系统掌握语言、Node、Agent 和 Pi 的读者。",
+    sequence: ["03", "04", "10", "20", "30", "40", "50"],
+    link: "/guide/00-roadmap"
   },
   {
+    number: "02",
     label: "先理解 Agent",
-    title: "沿一次请求看完整闭环",
-    description: "先搞清消息、工具调用、上下文与 Session 树，再回头补 Node 细节。",
-    sequence: "40 → 41 → 43 → 47",
-    link: "/guide/40-llm-basics",
-    tone: "amber"
+    title: "沿着一次请求，把循环与状态拆开",
+    description: "先建立消息、工具调用、Session 和 Compaction 的心智模型。",
+    sequence: ["40", "41", "43", "47", "48", "54"],
+    link: "/guide/40-llm-basics"
   },
   {
+    number: "03",
     label: "直接读源码",
-    title: "从入口追到工具执行",
-    description: "按调用链阅读 packages，不被目录结构淹没。图表和 trace 对应真实源码。",
-    sequence: "52 → 54 → 51 → 44",
-    link: "/guide/86-source-reading-map",
-    tone: "green"
+    title: "从 CLI 入口追到工具与 RPC",
+    description: "按调用链阅读真实包，不在目录树里随机漫游。",
+    sequence: ["52", "54", "44", "57", "61"],
+    link: "/guide/86-source-reading-map"
   }
 ];
 
 const entries = [
-  ["第一次运行", "安装、Node 版本与最小命令", "/guide/02-dev-environment"],
-  ["Agent Loop", "模型、工具和事件如何循环", "/guide/43-agent-loop-trace"],
-  ["Session 树", "追加式历史、分支与上下文投影", "/guide/47-session-tree"],
-  ["写一个工具", "从 TypeBox 参数到 toolResult", "/guide/81-pi-custom-tool"],
-  ["全栈案例", "HTTP、SSE、JSONL 与取消", "/guide/84-fullstack-agent"],
-  ["分级练习", "按基础、Agent、全栈三层练习", "/guide/87-exercises"]
+  {
+    number: "01",
+    title: "终端与读代码",
+    description: "命令、工作目录、stdout 与调用栈",
+    link: "/guide/03-terminal-and-reading-code"
+  },
+  {
+    number: "02",
+    title: "第一次写 JavaScript",
+    description: "变量、对象、函数与一个完整小程序",
+    link: "/guide/04-js-first-steps"
+  },
+  {
+    number: "03",
+    title: "Agent Loop",
+    description: "模型、工具和事件如何形成循环",
+    link: "/guide/43-agent-loop-trace"
+  },
+  {
+    number: "04",
+    title: "Session 树",
+    description: "追加历史、分支与上下文投影",
+    link: "/guide/47-session-tree"
+  },
+  {
+    number: "05",
+    title: "写一个 Extension",
+    description: "工具、命令与生命周期钩子",
+    link: "/guide/82-pi-extension"
+  },
+  {
+    number: "06",
+    title: "最小全栈 Agent",
+    description: "HTTP、SSE、持久化与取消",
+    link: "/guide/84-fullstack-agent"
+  }
+];
+
+const events = [
+  {
+    index: "01",
+    code: "session.prompt()",
+    description: "用户输入进入 AgentSession"
+  },
+  {
+    index: "02",
+    code: "buildSessionContext()",
+    description: "系统提示、历史与工具装入请求"
+  },
+  {
+    index: "03",
+    code: "provider.stream()",
+    description: "文本、thinking、toolCall 到达"
+  },
+  {
+    index: "04",
+    code: "tool.execute()",
+    description: "结果写回消息，进入下一轮"
+  },
+  {
+    index: "05",
+    code: "agent_settled",
+    description: "重试、压缩和队列全部结束"
+  }
+];
+
+const method = [
+  { title: "先预测", description: "运行前写下输出、顺序或状态变化。" },
+  { title: "再运行", description: "用最小脚本验证，不依赖付费模型。" },
+  { title: "读源码", description: "把概念对应到类型、函数和调用点。" },
+  { title: "做自测", description: "能讲清边界和失败路径，再进入下一章。" }
 ];
 </script>
 
 <template>
   <main class="manual-home">
     <section class="hero">
-      <div class="hero-copy">
-        <p class="kicker"><span aria-hidden="true"></span>Pi 源码学习手册</p>
-        <h1>从 JavaScript 小白，<br />到 Agent 运行时内部</h1>
-        <p class="lede">
-          这不是一份 API 摘要。手册从一个具体请求出发，拆开消息、工具调用、
-          Session、Compaction 与 Node 全栈实现，再把每一步对应回 Pi 源码。
-        </p>
-        <p class="audience">
-          写给只懂一点 JavaScript、还没系统用过 Node.js 的读者。代码示例默认从零解释，
-          不要求付费模型账号。
-        </p>
-        <div class="hero-actions">
-          <a class="button primary" :href="withBase('/guide/00-roadmap')">打开学习路线</a>
-          <a class="button secondary" :href="withBase('/guide/01-project-map')">先看仓库地图</a>
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">
+            <span class="eyebrow-mark" aria-hidden="true"></span>
+            Pi source manual / 中文学习手册
+          </p>
+          <h1>
+            <span class="title-primary">读懂 Agent，</span>
+            <span class="title-secondary">从一次真实请求开始。</span>
+          </h1>
+          <p class="lede">
+            写给 JavaScript 基础薄弱、还没系统用过 Node.js 的读者。
+            先补齐语言与运行时，再把消息、工具、Session 和 Context
+            放回同一条请求链路里理解，最后逐行回到 Pi 源码。
+          </p>
+          <div class="hero-actions">
+            <a class="action action-primary" :href="withBase('/guide/00-roadmap')">
+              打开学习路线
+            </a>
+            <a class="action action-secondary" :href="withBase('/guide/01-project-map')">
+              先看仓库地图
+            </a>
+          </div>
+          <ul class="facts" aria-label="手册规模">
+            <li><strong>79</strong><span>章</span></li>
+            <li><strong>230</strong><span>张图</span></li>
+            <li><strong>3</strong><span>条路线</span></li>
+            <li><strong>0</strong><span>付费依赖</span></li>
+          </ul>
         </div>
-        <dl class="facts">
-          <div><dt>79</dt><dd>章系统教程</dd></div>
-          <div><dt>230</dt><dd>张 Mermaid 图</dd></div>
-          <div><dt>3</dt><dd>条阅读路线</dd></div>
-        </dl>
+
+        <figure class="run-sheet" aria-labelledby="run-sheet-title">
+          <figcaption class="run-head">
+            <span id="run-sheet-title" class="run-title">run / 001</span>
+            <span class="run-file">agent-loop.ts</span>
+          </figcaption>
+          <div class="run-meta">
+            <span class="run-live"><i aria-hidden="true"></i>event stream</span>
+            <span>user → provider → tool</span>
+          </div>
+          <ol class="run-list">
+            <li v-for="event in events" :key="event.index">
+              <span class="run-index">{{ event.index }}</span>
+              <div>
+                <code>{{ event.code }}</code>
+                <p>{{ event.description }}</p>
+              </div>
+            </li>
+          </ol>
+          <p class="run-note">
+            执行顺序示意。真实事件名和边界条件对应
+            <a :href="withBase('/guide/43-agent-loop-trace')">第 43 章</a>。
+          </p>
+        </figure>
       </div>
 
-      <aside class="trace" aria-label="一次 Agent 请求的执行轨迹">
-        <div class="trace-bar">
-          <span>request.trace</span>
-          <span>agent loop</span>
+      <div class="hero-band" aria-hidden="true">
+        <span>JavaScript</span>
+        <span>Node.js</span>
+        <span>Agent loop</span>
+        <span>Pi source</span>
+      </div>
+    </section>
+
+    <section class="phase-section" aria-labelledby="phase-title">
+      <div class="section-inner">
+        <header class="section-head">
+          <div>
+            <p class="section-label">学习地图</p>
+            <h2 id="phase-title">四个阶段，一条主线</h2>
+          </div>
+          <p class="section-note">
+            不要求一次学完。先找到你现在缺的那一层，再沿章节编号往下读。
+          </p>
+        </header>
+
+        <ol class="phase-list">
+          <li v-for="phase in phases" :key="phase.number">
+            <a :href="withBase(phase.link)">
+              <span class="phase-number">{{ phase.number }}</span>
+              <span class="phase-label">{{ phase.label }}</span>
+              <strong>{{ phase.title }}</strong>
+              <p>{{ phase.description }}</p>
+              <span class="phase-range">章节 {{ phase.range }}</span>
+            </a>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="route-section" aria-labelledby="route-title">
+      <div class="section-inner route-layout">
+        <header class="route-intro">
+          <p class="section-label">阅读路线</p>
+          <h2 id="route-title">从你现在的<br />问题出发</h2>
+          <p>
+            三条路线共用同一套章节。路线不是目录的替代品，
+            而是决定你先读什么、卡住时回到哪里。
+          </p>
+        </header>
+
+        <ol class="route-list">
+          <li v-for="route in routes" :key="route.number">
+            <a :href="withBase(route.link)">
+              <span class="route-number">{{ route.number }}</span>
+              <div class="route-copy">
+                <span class="route-label">{{ route.label }}</span>
+                <strong>{{ route.title }}</strong>
+                <p>{{ route.description }}</p>
+                <span class="route-seq">
+                  <i v-for="chapter in route.sequence" :key="chapter">{{ chapter }}</i>
+                </span>
+              </div>
+            </a>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="inside-section" aria-labelledby="inside-title">
+      <div class="section-inner inside-layout">
+        <div class="inside-copy">
+          <p class="section-label">阅读方法</p>
+          <h2 id="inside-title">
+            先预测。<br />
+            再运行。<br />
+            最后回到源码。
+          </h2>
+          <p class="inside-lede">
+            每章都从一个可观察的问题开始：一段输出、一个错误，
+            或一条执行轨迹。看懂现象之后，再找它对应的类型、函数和文件。
+          </p>
+          <p class="inside-note">
+            你会反复经过这条链路：
+          </p>
+          <div class="package-chain" aria-label="Pi 的主要调用层次">
+            <span>pi-ai</span>
+            <i aria-hidden="true">→</i>
+            <span>pi-agent</span>
+            <i aria-hidden="true">→</i>
+            <span>coding-agent</span>
+            <i aria-hidden="true">→</i>
+            <span>tui / mcp / codemode</span>
+          </div>
         </div>
-        <ol>
-          <li>
-            <span class="step">01</span>
+
+        <ol class="method-list">
+          <li v-for="(item, index) in method" :key="item.title">
+            <span>{{ String(index + 1).padStart(2, "0") }}</span>
             <div>
-              <code>user.prompt</code>
-              <p>用户输入进入 AgentSession，触发生成上下文。</p>
-            </div>
-          </li>
-          <li>
-            <span class="step">02</span>
-            <div>
-              <code>context.build</code>
-              <p>系统提示词、历史投影和工具声明组成一次请求。</p>
-            </div>
-          </li>
-          <li>
-            <span class="step">03</span>
-            <div>
-              <code>provider.stream</code>
-              <p>文本、thinking 和 toolCall 以事件流到达。</p>
-            </div>
-          </li>
-          <li>
-            <span class="step">04</span>
-            <div>
-              <code>tool.execute</code>
-              <p>工具结果写回消息，再进入下一轮模型请求。</p>
-            </div>
-          </li>
-          <li>
-            <span class="step">05</span>
-            <div>
-              <code>agent_settled</code>
-              <p>重试、压缩和队列都结束后，才真正空闲。</p>
+              <strong>{{ item.title }}</strong>
+              <p>{{ item.description }}</p>
             </div>
           </li>
         </ol>
-        <p class="trace-note">本图是执行顺序示意，具体事件名对应第 43 章。</p>
-      </aside>
-    </section>
-
-    <section class="routes" aria-labelledby="routes-title">
-      <div class="section-head">
-        <h2 id="routes-title">三条路线，不是三套课程</h2>
-        <p>所有章节共用。先选你当前要解决的问题，遇到缺口再回查基础。</p>
       </div>
-      <div class="route-map">
-        <a
-          v-for="route in routes"
-          :key="route.label"
-          class="route"
-          :class="`tone-${route.tone}`"
-          :href="withBase(route.link)"
-        >
-          <span class="route-label">{{ route.label }}</span>
-          <h3>{{ route.title }}</h3>
-          <p>{{ route.description }}</p>
-          <code>{{ route.sequence }}</code>
-          <span class="route-link">进入这条路线<span aria-hidden="true">→</span></span>
-        </a>
-      </div>
-    </section>
-
-    <section class="method" aria-labelledby="method-title">
-      <div class="method-copy">
-        <h2 id="method-title">先看问题，再看机制，<br />最后核对源码</h2>
-        <p>
-          每章都尽量从一个可观察的现象开始。你会先看到错误输出或执行轨迹，
-          再理解背后的机制，最后回到真实文件确认函数名和字段名。
-        </p>
-        <p>
-          “记住结论”不够。你要能用自己的话解释：数据从哪里来、下一步调用什么、
-          失败时谁负责恢复。
-        </p>
-      </div>
-      <ol class="method-steps">
-        <li>
-          <span>1</span>
-          <div><strong>先预测</strong><p>运行前先猜输出、顺序或状态变化。</p></div>
-        </li>
-        <li>
-          <span>2</span>
-          <div><strong>再运行</strong><p>用最小示例验证，不依赖真实付费模型。</p></div>
-        </li>
-        <li>
-          <span>3</span>
-          <div><strong>读源码</strong><p>把示例里的概念对应到真实类型和函数。</p></div>
-        </li>
-        <li>
-          <span>4</span>
-          <div><strong>做自测</strong><p>能讲清机制、边界和错误路径才继续。</p></div>
-        </li>
-      </ol>
     </section>
 
     <section class="entry-section" aria-labelledby="entry-title">
-      <div class="section-head">
-        <h2 id="entry-title">带着一个目标进入</h2>
-        <p>不必从第一页顺序读完。下面六个入口覆盖最常见的起点。</p>
-      </div>
-      <div class="entry-list">
-        <a
-          v-for="[title, description, link] in entries"
-          :key="link"
-          :href="withBase(link)"
-        >
-          <strong>{{ title }}</strong>
-          <span>{{ description }}</span>
-          <span class="entry-arrow" aria-hidden="true">→</span>
-        </a>
+      <div class="section-inner">
+        <header class="section-head entry-head">
+          <div>
+            <p class="section-label">快速入口</p>
+            <h2 id="entry-title">带着一个目标进入</h2>
+          </div>
+          <p class="section-note">
+            不必从第一页按顺序读。先解决眼前的问题，再回补缺口。
+          </p>
+        </header>
+
+        <div class="entry-grid">
+          <a
+            v-for="entry in entries"
+            :key="entry.link"
+            :href="withBase(entry.link)"
+          >
+            <span class="entry-number">{{ entry.number }}</span>
+            <span class="entry-copy">
+              <strong>{{ entry.title }}</strong>
+              <span>{{ entry.description }}</span>
+            </span>
+          </a>
+        </div>
       </div>
     </section>
 
-    <section class="closing">
-      <p>第一次读，先完成路线页和仓库地图。不要直接跳进最深的运行时章节。</p>
-      <a :href="withBase('/guide/00-roadmap')">从第 00 章开始</a>
+    <section class="start-section" aria-labelledby="start-title">
+      <div class="section-inner start-layout">
+        <div>
+          <p class="section-label">从这里开始</p>
+          <h2 id="start-title">00 → 01 → 03 → 04 → 10</h2>
+          <p>
+            第一次读，先完成路线、仓库地图、终端基础和 JavaScript 起步，
+            再进入运行时与 Agent 原理。
+          </p>
+        </div>
+        <a :href="withBase('/guide/00-roadmap')">
+          打开第 00 章
+        </a>
+      </div>
     </section>
   </main>
 </template>
 
 <style scoped>
 .manual-home {
-  --ink: var(--vp-c-text-1);
-  --muted: var(--vp-c-text-2);
-  --line: var(--vp-c-divider);
-  --paper: var(--vp-c-bg);
-  --soft: var(--vp-c-bg-soft);
-  --blue: #2f4bdf;
-  --amber: #b26500;
-  --green: #08795c;
-  overflow: hidden;
+  --paper: #f2f3ee;
+  --paper-raised: #f8f9f5;
+  --ink: #11151c;
+  --text: #252b35;
+  --muted: #626b78;
+  --line: rgb(17 21 28 / 14%);
+  --line-strong: rgb(17 21 28 / 28%);
+  --accent: #e7492e;
+  --accent-text: #b93620;
+  --accent-solid: #c23a24;
+  --on-accent: #fff;
+  --blue: #1c49d8;
+  --panel: #121822;
+  --panel-text: #f1f2eb;
+  --panel-muted: #9ca6b6;
+  --panel-line: rgb(241 242 235 / 15%);
+  --font-display: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-body: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Menlo, monospace;
+  background: var(--paper);
+  color: var(--text);
+  font-family: var(--font-body);
 }
 
 .dark .manual-home {
-  --blue: #8da6ff;
-  --amber: #f3b64d;
-  --green: #5dd3aa;
+  --paper: #090d14;
+  --paper-raised: #0d121b;
+  --ink: #f2f1e8;
+  --text: #d9dde6;
+  --muted: #9099a9;
+  --line: rgb(242 241 232 / 13%);
+  --line-strong: rgb(242 241 232 / 26%);
+  --accent: #ff7255;
+  --accent-text: #ff9a82;
+  --accent-solid: #ff8a70;
+  --on-accent: #11151c;
+  --blue: #91a9ff;
+  --panel: #111722;
+  --panel-text: #f2f1e8;
+  --panel-muted: #a0aaba;
+  --panel-line: rgb(242 241 232 / 14%);
 }
 
-.hero,
-.routes,
-.method,
-.entry-section,
-.closing {
-  width: min(1180px, calc(100% - 48px));
+.manual-home ::selection {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+
+.section-inner {
+  width: min(1240px, calc(100% - 56px));
   margin-inline: auto;
 }
 
 .hero {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(360px, 0.82fr);
-  gap: clamp(40px, 6vw, 88px);
-  align-items: center;
-  padding-block: clamp(72px, 9vw, 128px) clamp(64px, 8vw, 104px);
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .hero::before {
   position: absolute;
-  z-index: -1;
-  inset: 0 -100vw;
-  border-bottom: 1px solid var(--line);
+  inset: 0;
+  z-index: 0;
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--line) 34%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--line) 34%, transparent) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: linear-gradient(to bottom, black, transparent 92%);
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 32%), transparent 78%);
   content: "";
+  pointer-events: none;
+}
+
+.hero-inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.72fr);
+  gap: clamp(48px, 7vw, 112px);
+  align-items: center;
+  width: min(1240px, calc(100% - 56px));
+  margin-inline: auto;
+  padding-block: clamp(68px, 8vw, 116px) clamp(62px, 7vw, 94px);
 }
 
 .hero-copy {
-  max-width: 690px;
+  max-width: 760px;
+  animation: rise-in 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.kicker {
+.eyebrow,
+.section-label,
+.route-label,
+.phase-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.eyebrow {
   display: flex;
-  align-items: center;
   gap: 10px;
-  margin: 0 0 24px;
-  color: var(--blue);
-  font-size: 0.875rem;
-  font-weight: 700;
+  align-items: center;
+  margin: 0;
+  color: var(--muted);
 }
 
-.kicker span {
+.eyebrow-mark {
   width: 22px;
   height: 2px;
-  background: currentcolor;
+  background: var(--accent);
 }
 
 .hero h1 {
-  margin: 0;
-  color: var(--ink);
-  font-family: "Songti SC", STSong, "Noto Serif CJK SC", "Source Han Serif SC", serif;
-  font-size: clamp(2.5rem, 1.8rem + 2.9vw, 3.5rem);
-  font-weight: 700;
-  letter-spacing: -0.045em;
-  line-height: 1.08;
+  margin: 26px 0 30px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.075em;
   text-wrap: balance;
 }
 
-.lede {
-  max-width: 62ch;
-  margin: 28px 0 0;
-  color: var(--ink);
-  font-size: clamp(1.05rem, 0.98rem + 0.36vw, 1.28rem);
-  line-height: 1.8;
-  text-wrap: pretty;
+.title-primary,
+.title-secondary {
+  display: block;
 }
 
-.audience {
-  max-width: 60ch;
-  margin: 16px 0 0;
+.title-primary {
+  color: var(--ink);
+  font-size: clamp(3.1rem, 6.4vw, 6.1rem);
+  line-height: 0.98;
+}
+
+.title-secondary {
+  position: relative;
+  margin-top: 0.26em;
+  padding-top: 0.32em;
+  color: var(--ink);
+  font-size: clamp(2rem, 4.1vw, 3.8rem);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+}
+
+.title-secondary::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 52px;
+  height: 3px;
+  background: var(--accent);
+  content: "";
+}
+
+.lede {
+  max-width: 650px;
+  margin: 0;
   color: var(--muted);
-  font-size: 0.95rem;
-  line-height: 1.8;
+  font-size: clamp(1rem, 1.3vw, 1.08rem);
+  line-height: 1.9;
   text-wrap: pretty;
 }
 
@@ -294,481 +515,940 @@ const entries = [
   margin-top: 32px;
 }
 
-.button {
+.action {
   display: inline-flex;
+  gap: 26px;
   align-items: center;
-  min-block-size: 44px;
-  padding: 10px 18px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--ink);
-  font-size: 0.925rem;
-  font-weight: 700;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-size: 0.92rem;
+  font-weight: 650;
   text-decoration: none;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease;
 }
 
-.button.primary {
-  border-color: var(--blue);
-  background: var(--blue);
-  color: #fff;
+.action-primary {
+  background: var(--ink);
+  color: var(--paper);
 }
 
-.dark .button.primary {
-  color: #0b1020;
+.action-primary:hover {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
 }
 
-.button:hover {
-  border-color: var(--blue);
+.action-secondary {
+  background: transparent;
+  color: var(--ink);
 }
 
-.button:focus-visible,
-.route:focus-visible,
-.entry-list a:focus-visible,
-.closing a:focus-visible {
-  outline: 3px solid var(--vp-c-brand-1);
-  outline-offset: 3px;
+.action-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .facts {
   display: flex;
+  flex-wrap: wrap;
   gap: 0;
-  margin: 36px 0 0;
-}
-
-.facts div {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  padding-inline: 18px;
-  border-left: 1px solid var(--line);
-}
-
-.facts div:first-child {
-  padding-left: 0;
-  border-left: 0;
-}
-
-.facts dt {
-  color: var(--ink);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
-.facts dd {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.trace {
-  position: relative;
-  border: 1px solid color-mix(in srgb, var(--blue) 34%, var(--line));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--vp-c-bg-alt) 88%, transparent);
-  box-shadow: 14px 14px 0 color-mix(in srgb, var(--blue) 8%, transparent);
-}
-
-.trace::before {
-  position: absolute;
-  top: 42px;
-  bottom: 42px;
-  left: 36px;
-  width: 1px;
-  background: color-mix(in srgb, var(--blue) 30%, var(--line));
-  content: "";
-}
-
-.trace-bar {
-  display: flex;
-  justify-content: space-between;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 0.72rem;
-}
-
-.trace ol {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 12px 16px;
+  margin: 38px 0 0;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--line-strong);
   list-style: none;
 }
 
-.trace li {
-  position: relative;
-  display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 12px;
-  padding: 12px 0;
+.facts li {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin-right: 28px;
+  padding-right: 28px;
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
-.trace li + li {
-  border-top: 1px dashed color-mix(in srgb, var(--line) 72%, transparent);
+.facts li:last-child {
+  margin-right: 0;
+  padding-right: 0;
+  border-right: 0;
 }
 
-.step {
-  position: relative;
-  z-index: 1;
-  align-self: start;
-  width: 22px;
-  padding-block: 2px;
-  border: 1px solid color-mix(in srgb, var(--blue) 38%, var(--line));
-  border-radius: 4px;
-  background: var(--vp-c-bg-alt);
-  color: var(--blue);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 0.64rem;
-  text-align: center;
-}
-
-.trace code {
+.facts strong {
   color: var(--ink);
-  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-size: 1rem;
   font-weight: 700;
 }
 
-.trace p {
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: 0.77rem;
-  line-height: 1.6;
-}
-
-.trace-note {
+.run-sheet {
+  position: relative;
+  z-index: 1;
+  align-self: center;
   margin: 0;
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.68rem;
-  line-height: 1.6;
+  border: 1px solid var(--panel-line);
+  background: var(--panel);
+  color: var(--panel-text);
+  box-shadow: 18px 18px 0 rgb(28 73 216 / 12%);
+  animation: rise-in 820ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform: rotate(-0.5deg);
 }
 
-.routes,
-.method,
-.entry-section {
-  padding-block: clamp(60px, 8vw, 96px);
+.dark .run-sheet {
+  box-shadow: 18px 18px 0 rgb(255 114 85 / 10%);
 }
 
-.routes,
-.entry-section {
-  border-top: 1px solid var(--line);
+.run-head,
+.run-meta,
+.run-note {
+  font-family: var(--font-mono);
 }
 
-.section-head {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(280px, 0.65fr);
-  gap: 40px;
-  align-items: end;
-  margin-bottom: 36px;
-}
-
-.section-head h2,
-.method h2 {
-  margin: 0;
-  color: var(--ink);
-  font-family: "Songti SC", STSong, "Noto Serif CJK SC", serif;
-  font-size: clamp(1.8rem, 1.45rem + 1.2vw, 2.65rem);
-  letter-spacing: -0.035em;
-  line-height: 1.2;
-  text-wrap: balance;
-}
-
-.section-head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.95rem;
-  line-height: 1.75;
-}
-
-.route-map {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 2px solid var(--ink);
-  border-bottom: 1px solid var(--line);
-}
-
-.route {
-  --tone: var(--blue);
+.run-head {
   display: flex;
-  min-height: 290px;
-  flex-direction: column;
-  gap: 14px;
-  padding: 24px 24px 22px;
-  color: var(--ink);
-  text-decoration: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--panel-line);
+  font-size: 0.7rem;
 }
 
-.route + .route {
-  border-left: 1px solid var(--line);
+.run-title {
+  color: var(--panel-text);
 }
 
-.tone-amber {
-  --tone: var(--amber);
+.run-file {
+  color: var(--panel-muted);
 }
 
-.tone-green {
-  --tone: var(--green);
+.run-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  color: var(--panel-muted);
+  font-size: 0.66rem;
 }
 
-.route::before {
-  width: 36px;
-  height: 4px;
-  border-radius: 1px;
-  background: var(--tone);
+.run-live {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--panel-text);
+}
+
+.run-live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgb(231 73 46 / 14%);
+}
+
+.run-list {
+  margin: 0;
+  padding: 0 18px;
+  list-style: none;
+}
+
+.run-list li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 12px;
+  padding: 15px 0 16px;
+  border-top: 1px solid var(--panel-line);
+}
+
+.run-list li::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 35px;
+  width: 1px;
+  background: var(--panel-line);
   content: "";
 }
 
-.route-label {
-  color: var(--tone);
-  font-size: 0.78rem;
-  font-weight: 800;
+.run-index {
+  position: relative;
+  z-index: 1;
+  padding-top: 2px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
 }
 
-.route h3 {
+.run-list code {
+  padding: 0;
+  background: transparent;
+  color: var(--panel-text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.run-list p {
+  margin: 5px 0 0;
+  color: var(--panel-muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.run-note {
   margin: 0;
-  font-size: 1.18rem;
-  line-height: 1.4;
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--panel-line);
+  color: var(--panel-muted);
+  font-size: 0.66rem;
+  line-height: 1.7;
+}
+
+.run-note a {
+  color: var(--panel-text);
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.hero-band {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  width: min(1240px, calc(100% - 56px));
+  margin-inline: auto;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+
+.hero-band span::before {
+  margin-right: 9px;
+  color: var(--accent);
+  content: "+";
+}
+
+.phase-section {
+  padding-block: clamp(74px, 8vw, 112px) clamp(60px, 7vw, 92px);
+}
+
+.section-head {
+  display: flex;
+  gap: 40px;
+  align-items: end;
+  justify-content: space-between;
+}
+
+.section-label {
+  margin: 0 0 13px;
+  color: var(--accent-text);
+}
+
+.section-head h2,
+.route-intro h2,
+.inside-copy h2,
+.start-layout h2 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4vw, 3.8rem);
+  font-weight: 760;
+  line-height: 1.08;
+  letter-spacing: -0.06em;
   text-wrap: balance;
 }
 
-.route p {
-  margin: 0;
+.section-note {
+  max-width: 420px;
+  margin: 0 0 4px;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   line-height: 1.75;
+  text-wrap: pretty;
 }
 
-.route code {
-  margin-top: auto;
-  padding-top: 14px;
-  border-top: 1px dashed var(--line);
-  background: transparent;
-  color: var(--tone);
-  font-size: 0.76rem;
-}
-
-.route-link {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.82rem;
-  font-weight: 700;
-}
-
-.route:hover .route-link {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-
-.route:hover .route-link span {
-  transform: translateX(3px);
-}
-
-.route-link span {
-  transition: transform 150ms ease;
-}
-
-.method {
+.phase-list {
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(320px, 0.8fr);
-  gap: clamp(40px, 7vw, 96px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 52px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.phase-list li {
+  border-right: 1px solid var(--line);
+}
+
+.phase-list li:last-child {
+  border-right: 0;
+}
+
+.phase-list a {
+  position: relative;
+  display: block;
+  min-height: 250px;
+  padding: 22px 24px 20px 0;
+  color: inherit;
+  text-decoration: none;
+  transition:
+    background-color 180ms ease,
+    padding-left 180ms ease;
+}
+
+.phase-list li:not(:first-child) a {
+  padding-left: 24px;
+}
+
+.phase-list a::before {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  content: "";
+}
+
+.phase-list li:not(:first-child) a::before {
+  left: 24px;
+}
+
+.phase-list a:hover {
+  background: var(--paper-raised);
+}
+
+.phase-number,
+.phase-label,
+.phase-list strong,
+.phase-list p,
+.phase-range {
+  display: block;
+}
+
+.phase-number {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.phase-label {
+  margin-top: 30px;
+  color: var(--muted);
+}
+
+.phase-list strong {
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 1.08rem;
+  line-height: 1.45;
+}
+
+.phase-list p {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.79rem;
+  line-height: 1.7;
+}
+
+.phase-range {
+  margin-top: 25px;
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.route-section {
+  padding-block: clamp(74px, 8vw, 112px);
+  border-top: 1px solid var(--line-strong);
+}
+
+.route-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.62fr) minmax(0, 1.38fr);
+  gap: clamp(48px, 8vw, 120px);
   align-items: start;
 }
 
-.method-copy {
-  max-width: 600px;
+.route-intro {
+  position: sticky;
+  top: 98px;
 }
 
-.method-copy p {
-  margin: 18px 0 0;
+.route-intro p:last-child {
+  max-width: 330px;
+  margin: 24px 0 0;
   color: var(--muted);
+  font-size: 0.88rem;
   line-height: 1.8;
   text-wrap: pretty;
 }
 
-.method-steps {
+.route-list {
   margin: 0;
   padding: 0;
-  border-top: 2px solid var(--ink);
+  border-top: 1px solid var(--line-strong);
   list-style: none;
 }
 
-.method-steps li {
+.route-list > li {
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.route-list a {
   display: grid;
-  grid-template-columns: 32px 1fr;
-  gap: 14px;
-  padding: 17px 0;
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 18px;
+  padding: 28px 0 30px;
+  color: inherit;
+  text-decoration: none;
+  transition:
+    padding-left 180ms ease,
+    background-color 180ms ease;
 }
 
-.method-steps > li > span {
-  color: var(--amber);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 0.8rem;
-  font-weight: 700;
+.route-list a:hover {
+  padding-left: 12px;
+  background: var(--paper-raised);
 }
 
-.method-steps strong {
-  color: var(--ink);
-  font-size: 0.94rem;
+.route-number {
+  padding-top: 2px;
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
 }
 
-.method-steps p {
-  margin: 3px 0 0;
+.route-label {
   color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.6;
 }
 
-.entry-list {
+.route-copy strong {
+  display: block;
+  margin-top: 7px;
+  color: var(--ink);
+  font-size: clamp(1.18rem, 2vw, 1.55rem);
+  line-height: 1.4;
+  letter-spacing: -0.025em;
+}
+
+.route-copy p {
+  max-width: 580px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.83rem;
+  line-height: 1.75;
+}
+
+.route-seq {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 18px;
+}
+
+.route-seq i {
+  min-width: 28px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-style: normal;
+  text-align: center;
+}
+
+.inside-section {
+  position: relative;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--panel-text);
+}
+
+.inside-section::before {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 4%) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 4%) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: linear-gradient(90deg, black, transparent 76%);
+  content: "";
+  pointer-events: none;
+}
+
+.inside-layout {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  gap: clamp(48px, 8vw, 120px);
+  padding-block: clamp(76px, 9vw, 124px);
+}
+
+.inside-copy .section-label {
+  color: var(--accent);
+}
+
+.inside-copy h2 {
+  max-width: 680px;
+  color: var(--panel-text);
+}
+
+.inside-lede,
+.inside-note {
+  max-width: 580px;
+  color: var(--panel-muted);
+  font-size: 0.92rem;
+  line-height: 1.85;
+}
+
+.inside-lede {
+  margin: 28px 0 0;
+}
+
+.inside-note {
+  margin: 32px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.package-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.package-chain span {
+  padding: 6px 9px;
+  border: 1px solid var(--panel-line);
+  color: var(--panel-text);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.package-chain i {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-style: normal;
+}
+
+.method-list {
+  align-self: end;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--panel-line);
+  list-style: none;
+}
+
+.method-list li {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 14px;
+  padding: 19px 0 20px;
+  border-bottom: 1px solid var(--panel-line);
+}
+
+.method-list > li > span {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+
+.method-list strong {
+  display: block;
+  color: var(--panel-text);
+  font-size: 0.98rem;
+  font-weight: 650;
+}
+
+.method-list p {
+  margin: 5px 0 0;
+  color: var(--panel-muted);
+  font-size: 0.78rem;
+  line-height: 1.65;
+}
+
+.entry-section {
+  padding-block: clamp(74px, 8vw, 112px);
+}
+
+.entry-head {
+  margin-bottom: 46px;
+}
+
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+}
+
+.entry-grid a {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-height: 128px;
+  padding: 22px;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    background-color 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.entry-grid a:hover {
+  background: var(--paper-raised);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.entry-number {
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+
+.entry-copy strong,
+.entry-copy span {
+  display: block;
+}
+
+.entry-copy strong {
+  color: var(--ink);
+  font-size: 1.02rem;
+  line-height: 1.4;
+}
+
+.entry-copy span {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.65;
+}
+
+.start-section {
+  padding-block: 0 clamp(70px, 8vw, 110px);
+}
+
+.start-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) auto;
+  gap: 48px;
+  align-items: end;
+  padding-top: 34px;
   border-top: 2px solid var(--ink);
 }
 
-.entry-list a {
-  display: grid;
-  grid-template-columns: minmax(140px, 0.45fr) minmax(0, 1fr) 24px;
-  gap: 24px;
-  align-items: center;
-  padding: 18px 4px;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-  text-decoration: none;
+.start-layout h2 {
+  font-family: var(--font-mono);
+  font-size: clamp(1.6rem, 3.2vw, 2.8rem);
+  letter-spacing: -0.06em;
 }
 
-.entry-list strong {
-  font-size: 0.96rem;
-}
-
-.entry-list a > span:not(.entry-arrow) {
+.start-layout p:last-child {
+  max-width: 650px;
+  margin: 18px 0 0;
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.86rem;
+  line-height: 1.8;
 }
 
-.entry-arrow {
-  color: var(--blue);
-  font-size: 1.1rem;
-  transition: transform 150ms ease;
-}
-
-.entry-list a:hover strong {
-  color: var(--blue);
-}
-
-.entry-list a:hover .entry-arrow {
-  transform: translateX(4px);
-}
-
-.closing {
-  display: flex;
+.start-layout > a {
+  display: inline-flex;
+  gap: 30px;
   align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  padding-block: 32px 64px;
-  border-top: 1px solid var(--line);
-}
-
-.closing p {
-  margin: 0;
-  color: var(--muted);
+  min-height: 52px;
+  padding: 0 20px;
+  background: var(--accent-solid);
+  color: var(--on-accent);
   font-size: 0.9rem;
-}
-
-.closing a {
-  flex: none;
-  border-bottom: 1px solid currentcolor;
-  color: var(--blue);
-  font-weight: 700;
+  font-weight: 650;
   text-decoration: none;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
 }
 
-@media (max-width: 920px) {
-  .hero {
-    grid-template-columns: 1fr;
+.start-layout > a:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.manual-home a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (min-width: 1081px) {
+  .hero-copy .lede {
+    max-width: 590px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .hero-inner {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 0.72fr);
     gap: 48px;
   }
 
-  .trace {
-    max-width: 620px;
-    box-shadow: 9px 9px 0 color-mix(in srgb, var(--blue) 8%, transparent);
+  .phase-list a {
+    min-height: 280px;
   }
 
-  .route-map {
-    grid-template-columns: 1fr;
-  }
-
-  .route {
-    min-height: 0;
-  }
-
-  .route + .route {
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
-
-  .method,
-  .section-head {
-    grid-template-columns: 1fr;
-    gap: 20px;
+  .route-layout {
+    gap: 56px;
   }
 }
 
-@media (max-width: 640px) {
-  .hero,
-  .routes,
-  .method,
-  .entry-section,
-  .closing {
-    width: min(100% - 36px, 1180px);
+@media (max-width: 920px) {
+  .hero-inner {
+    grid-template-columns: 1fr;
+    gap: 54px;
   }
 
-  .hero {
-    padding-top: 56px;
+  .hero-copy {
+    max-width: 760px;
+  }
+
+  .run-sheet {
+    width: min(100%, 660px);
+    transform: none;
+  }
+
+  .phase-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .phase-list li:nth-child(2) {
+    border-right: 0;
+  }
+
+  .phase-list li:nth-child(3),
+  .phase-list li:nth-child(4) {
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .phase-list a {
+    min-height: 240px;
+  }
+
+  .route-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .route-intro {
+    position: static;
+  }
+
+  .inside-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .method-list {
+    max-width: 640px;
+  }
+}
+
+@media (max-width: 720px) {
+  .section-inner,
+  .hero-inner,
+  .hero-band {
+    width: min(100% - 40px, 1240px);
+  }
+
+  .hero-inner {
+    padding-block: 54px 62px;
+  }
+
+  .title-primary {
+    font-size: clamp(2.75rem, 12vw, 4.5rem);
+  }
+
+  .title-secondary {
+    font-size: clamp(1.82rem, 7.6vw, 2.8rem);
+  }
+
+  .hero-band {
+    display: none;
+  }
+
+  .facts li {
+    margin-right: 18px;
+    padding-right: 18px;
+  }
+
+  .section-head {
+    display: block;
+  }
+
+  .section-note {
+    margin-top: 18px;
+  }
+
+  .phase-list {
+    grid-template-columns: 1fr;
+    margin-top: 34px;
+  }
+
+  .phase-list li,
+  .phase-list li:nth-child(2) {
+    border-right: 0;
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .phase-list a,
+  .phase-list li:not(:first-child) a {
+    min-height: 0;
+    padding: 20px 0 22px;
+  }
+
+  .phase-list a::before,
+  .phase-list li:not(:first-child) a::before {
+    left: 0;
+  }
+
+  .phase-list a:hover {
+    padding-left: 12px;
+  }
+
+  .phase-label {
+    margin-top: 18px;
+  }
+
+  .phase-range {
+    margin-top: 16px;
+  }
+
+  .route-list a {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 12px;
+    padding-block: 22px 24px;
+  }
+
+  .route-list a:hover {
+    padding-left: 0;
+  }
+
+  .route-seq {
+    margin-top: 14px;
+  }
+
+  .inside-layout {
+    padding-block: 64px;
+  }
+
+  .entry-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .entry-grid a {
+    min-height: 0;
+    padding: 19px;
+  }
+
+  .start-layout {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    align-items: start;
+  }
+
+  .start-layout > a {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 480px) {
+  .eyebrow {
+    font-size: 0.64rem;
   }
 
   .hero h1 {
-    font-size: clamp(1.95rem, 1.65rem + 1.5vw, 2.25rem);
+    margin-top: 20px;
+  }
+
+  .hero-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .action {
+    width: 100%;
   }
 
   .facts {
-    flex-wrap: wrap;
-    row-gap: 12px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 13px 0;
   }
 
-  .facts div {
-    padding-inline: 12px;
+  .facts li,
+  .facts li:nth-child(2) {
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
-  .trace {
-    box-shadow: 6px 6px 0 color-mix(in srgb, var(--blue) 8%, transparent);
+  .run-list {
+    padding-inline: 16px;
   }
 
-  .entry-list a {
-    grid-template-columns: 1fr 20px;
-    gap: 6px 12px;
-    padding-block: 16px;
-  }
-
-  .entry-list a > span:not(.entry-arrow) {
-    grid-column: 1;
-  }
-
-  .entry-arrow {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-
-  .closing {
+  .run-meta {
     align-items: flex-start;
     flex-direction: column;
+    gap: 6px;
+  }
+
+  .package-chain {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+
+  .package-chain span:last-child {
+    grid-column: 1 / -1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .route-link span,
-  .entry-arrow {
+  .hero-copy,
+  .run-sheet {
+    animation: none;
+  }
+
+  .action,
+  .phase-list a,
+  .route-list a,
+  .entry-grid a,
+  .start-layout > a {
     transition: none;
   }
 }
