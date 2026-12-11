@@ -275,6 +275,69 @@ node /tmp/order.mjs
 尝试删掉 `await null` 或把 `setTimeout` 改成 `setImmediate`，观察变化。
 
 ## 常见误区
+### 用餐厅厨房理解事件循环
+
+把 JavaScript 主线程想象成一个只有一位厨师的厨房：
+
+- 调用栈 = 厨师手里正在做的那道菜。同一时刻只能做一道。
+- 堆 = 备料台，放着所有食材（对象、数组、闭包）。
+- 任务队列（宏任务）= 门口排队的订单，如 `setTimeout`、I/O 回调。
+- 微任务队列 = 厨师刚做完一道菜时，优先处理的小纸条，如 `Promise.then`、`await` 后续。
+
+规则是：厨师先把手里这道菜做完（同步代码跑完），然后**先把所有小纸条处理完**（微任务清空），才去门口接下一张订单（下一个宏任务）。如果小纸条源源不断（微任务递归），厨师就永远没空接新订单——这就是微任务饥饿。
+
+注意这个类比的边界：厨房里还有帮厨（libuv 线程池、操作系统）在后台洗菜、烤面包，他们干完会把“好了”的通知放到门口。厨师（JS 线程）仍然只有一位，所以“单线程”说的是这位厨师不会同时炒两道菜，不是整个餐厅只有一个人。
+
+### 把输出顺序拆成时间表
+
+`1 → 4 → 3 → 2` 这个结果常被死记。用一张表逐步跟踪会更牢：
+
+| 步骤 | 调用栈 | 微任务队列 | 定时器队列 | 输出 |
+|---|---|---|---|---|
+| 1 | `console.log("1")` | 空 | 空 | 1 |
+| 2 | `setTimeout(...)` 注册回调后返回 | 空 | `timeout` | — |
+| 3 | `Promise.resolve().then(...)` 注册后返回 | `log3` | `timeout` | — |
+| 4 | `console.log("4")` | `log3` | `timeout` | 4 |
+| 5 | 同步代码结束，栈空 | `log3` | `timeout` | 清空微任务 → 3 |
+| 6 | 进入 timers 阶段 | 空 | `timeout` | 执行 → 2 |
+
+关键结论：`setTimeout(fn, 0)` 里的 `0` 是“最早多久后可被取用”，不是“立即执行”。真正立即的是同步代码和微任务。
+
+### 浏览器与 Node 的事件循环差异
+
+初学者常把两件事混为一谈，这里给出最小对照：
+
+- 浏览器：宏任务主要是脚本、`setTimeout`、DOM 事件；微任务主要是 `Promise`、`MutationObserver`。`requestAnimationFrame` 是渲染前回调，不属于上述两类。
+- Node.js：按阶段推进（timers → pending → poll → check → close），每个阶段之间清空微任务。`setImmediate` 在 check 阶段，`process.nextTick` 的优先级又高于普通微任务。
+
+你现在不需要记全阶段，只要记住三条可验证的规则：
+
+1. 同步代码永远先跑。
+2. 微任务在“当前同步代码结束后、下一个宏任务开始前”跑完。
+3. 同一优先级的回调按注册顺序，不同优先级按队列规则，不按你看代码的顺序。
+
+### 用工具验证，而不是靠猜
+
+当你不确定顺序时，别在脑子里模拟，直接跑：
+
+```bash
+node --trace-warnings /tmp/order.mjs
+```
+
+或者给每个回调加一个序号标签：
+
+```js
+let n = 0;
+const tag = (label) => console.log(`${++n}. ${label}`);
+tag("sync");
+setTimeout(() => tag("timeout"), 0);
+Promise.resolve().then(() => tag("microtask"));
+queueMicrotask(() => tag("queueMicrotask"));
+tag("sync end");
+```
+
+输出里的 `tag` 序号会明确告诉你实际执行顺序。把这段和 `/tmp/order.mjs` 的输出对比，看看加入 `queueMicrotask` 后顺序落在哪里。
+
 
 - “异步就是多线程”：不一定。Promise 回调仍在主线程执行。
 - “`await` 会阻塞所有代码”：只暂停当前 async 函数。
@@ -291,6 +354,9 @@ node /tmp/order.mjs
 5. 为什么服务器里不能写长时间同步循环？
 6. Agent 的流式输出为什么需要事件循环保持畅通？
 
+7. `new Promise((resolve) => { console.log("x"); resolve(); })` 里的 `"x"` 是同步还是异步打印？为什么？
+8. `process.nextTick` 和 `Promise.then` 在 Node 里谁先执行？
+9. 为什么微任务递归会让 `setTimeout(fn, 0)` 永远不执行？
 ### 参考答案
 
 ::: details 第 1 题 · 调用栈与堆的分工
@@ -315,6 +381,32 @@ JavaScript 只有一个主线程。`busyWait` 这类同步循环执行期间，�
 
 ::: details 第 6 题 · 流式输出与事件循环
 流式响应是一段段事件：Provider 每产生一块 `text` 或 `toolCall`，Agent Loop 就发一次 `AgentEvent`，TUI 渲染并检查取消信号。这些推进都依赖微任务和事件回调。若某一步同步阻塞，TUI 无法刷新，用户看到的输出会停住，取消信号也无法及时处理，run 看起来像挂死。
+:::
+
+::: details 第 7 题 · executor 是同步的
+
+`"x"` 是同步打印。`new Promise` 的 executor 参数会在构造 Promise 时**立即、同步**执行，`resolve()` 只是把 Promise 状态改为 fulfilled，真正异步的是 `.then` 回调。常见误区是以为“装进 Promise 就异步了”，实际只有回调派发是异步的。可以用 `console.log("before"); new Promise(...); console.log("after")` 验证 `"x"` 出现在 before 和 after 之间。
+
+:::
+
+::: details 第 8 题 · nextTick 优先于 Promise.then
+
+在 Node.js 中，`process.nextTick` 的回调队列优先于 `Promise.then` 所在的微任务队列：当前同步代码结束后，先清空 `nextTick` 队列，再清空普通微任务队列。因此：
+
+```js
+process.nextTick(() => console.log("nextTick"));
+Promise.resolve().then(() => console.log("promise"));
+console.log("sync");
+```
+
+输出是 `sync`、`nextTick`、`promise`。浏览器里没有 `process.nextTick`。初学时记“Node 里 nextTick 比 then 更早”即可。
+
+:::
+
+::: details 第 9 题 · 微任务饥饿的机制
+
+事件循环的当前轮次会一直清空微任务队列，直到队列为空才进入下一阶段。如果每个微任务执行时又向队列里加入一个新微任务（如 `Promise.resolve().then(loop)` 递归），队列永远不空，引擎就永远到不了 timers 阶段，`setTimeout(fn, 0)` 的回调一直排在队列里不被取用。表现是界面冻结、网络回调不触发。修复方式是避免无限递归的微任务链，或改用 `setTimeout`/`setImmediate` 把工作切回宏任务阶段。
+
 :::
 
 ## 下一章

@@ -139,6 +139,17 @@ type PromptDisposition = "handled" | "queued" | "started";
 
 注意，`started` 只表示 run 开始，不表示模型已经完成。`prompt()` 的 Promise 通常要等这次运行及其自动重试结束才 resolve。
 
+### AgentSession 像总调度室
+
+| 角色 | 类比 | 负责 |
+|---|---|---|
+| `Agent` | 发动机 | 一次 run 的消息流、工具调用与事件 |
+| `SessionManager` | 账本 | 会话的追加、分支、投影与持久化 |
+| `AgentSession` | 调度室 | 决定何时启动 run、注入输入、重试与压缩 |
+| 扩展 | 外挂设备 | 在特定边界拦截、修改或记录事件 |
+
+读源码时先问“这是谁的职责”：工具权限属于 Agent/Session 层，事件订阅属于 Extension 层，而“这一轮结束之后要不要自动再跑一次”属于 AgentSession 的后处理层。
+
 ## `_startRun()` 主链路
 
 源码把内部启动逻辑集中在 `_startRun()`。可以按下面的顺序读：
@@ -308,6 +319,15 @@ try {
 
 这里不要把 `agent_end` 当成完成回调。`prompt()` 可能在内部多次等待重试和压缩，宿主不需要手动重发原 prompt。
 
+### 一次输入的生命周期：四道门
+
+1. **`prompt()` 决策门**：校验模型、凭据、当前是否 streaming，决定这输入是启动新 run、steer 还是 follow-up。
+2. **run 门**：`agent_start → turn → tool → message_end → agent_end`，扩展在各边界观察或修改。
+3. **后处理门**：`agent_end` 之后仍可能自动重试、压缩上下文、处理排队输入，并再次 `agent_start`。
+4. **settled 门**：`agent_before_settle` 是最后的机会，`agent_settled` 才是真正稳定。
+
+取消走另一条路：`abort()` 停止当前 run 与自动后续；`dispose()` 则销毁会话，连扩展上下文与监听器一起释放。把“停止”和“销毁”混用，是宿主代码最常见的资源泄漏来源。
+
 ## 常见误解
 
 ### 误解一：`AgentSession` 就是聊天记录
@@ -334,6 +354,9 @@ try {
 4. `agent_end` 后为什么可能继续出现 `agent_start`？
 5. `abort()` 和 `dispose()` 有什么不同？
 6. 一个 RPC 客户端应在什么事件后结束等待？
+
+7. steering 与 follow-up 同时存在时，谁先被消费？
+8. 为什么 `dispose()` 之后不能再使用扩展上下文？
 
 ### 参考答案
 
@@ -372,6 +395,24 @@ RPC 客户端应在收到 `agent_settled` 后结束等待。它表示 Pi 已经�
 
 不能用 RPC 的 `prompt` response：它只表示命令被接受或排队，比实际完成早得多。也不能只用 `agent_end`：它只结束一个低层 run，随后还可能因自动后续再次 `agent_start`。提前结束等待会让客户端漏掉后续输出。
 :::
+
+
+::: details 第 7 题 · steering 优先，follow-up 排后
+
+steering 的注入点在当前工具批次结束、下一次模型请求之前；follow-up 要等到没有工具调用、也没有 steering 时才处理。
+
+所以用户中途“换个方向”会先生效，而“写完之后顺便……”要等主线结束。这也解释了为什么 follow-up 不会打断正在写文件的工具。
+
+:::
+
+::: details 第 8 题 · 销毁会解绑监听器并失效上下文
+
+`dispose()` 会把扩展上下文标记为失效、移除监听器、释放相关资源。之后即使还留着某个回调引用，它也不应再访问会话状态。
+
+`abort()` 只停止当前工作，会话仍可继续 `prompt()`；`dispose()` 是会话生命周期的终点，两者不能互换。
+
+:::
+
 
 ## 练习
 

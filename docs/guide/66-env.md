@@ -140,6 +140,16 @@ daemon 放在平台规定的 Tools 目录：
 
 远端错误文案可能不同，但文件语义、命令退出码和取消行为应尽量与本地一致。
 
+### Env 把工具搬到远端机房
+
+| 对象 | 类比 | 职责 |
+|---|---|---|
+| daemon | 远端机房管理员 | 在目标机器上启动并管理执行环境 |
+| `Connection` | 对讲机线路 | 负责建连、握手、帧收发 |
+| `RemoteExecutionEnv` | 远端工具箱 | 提供文件读写、命令执行等能力 |
+
+握手时先输出 `PI-ENV <token>` 同步行，让双方确认协议版本与凭据，再开始正式帧。懒连接意味着只有真正需要执行工具时才建立连接，减少空转成本。
+
 ## 握手与帧协议
 
 SSH shell 启动时，用户的 shell 配置文件可能先打印内容。因此客户端不能把 stdout 的第一字节直接当协议数据。daemon 先写一行同步标记：
@@ -371,6 +381,14 @@ server.write(`${JSON.stringify(initialize)}\n`);
 
 进程退出时会杀掉它创建的进程组，避免 `npx` 留下实际 server 子进程。但 Unix 上主动 `setsid()` 的子进程可以逃出进程组，这是操作系统限制，不是“绝对容器”。
 
+### exec、terminal、process 的取消边界不同
+
+`exec` 被 abort 时，不能只停止读取输出：子进程可能仍在运行，必须结束进程组；少数情况下（如进程主动 fork 并脱离进程组）会逃出清理。
+
+kept terminal 保留最后 4 MiB 输出并提供 absolute offset，是为了在长会话中既能显示最新内容，又能精确判断“读到哪了”，避免重复或漏读。
+
+`openProcess()` 面向 MCP server 这类协议程序：结构化 stdin/stdout 比交互式 PTY 更合适；`openTerminal()` 则给人或 TUI 用。
+
 ## 安全边界
 
 ```mermaid
@@ -440,6 +458,9 @@ flowchart TB
 5. `openProcess()` 为什么比 `openTerminal()` 更适合 MCP server？
 6. 在哪些情况下一个远端子进程可能逃出进程组清理？
 
+7. 为什么 `exec` 取消时不能只停止读取输出？
+8. kept terminal 为什么同时需要尾部输出和 absolute offset？
+
 ### 参考答案
 
 ::: details 第 1 题 · 同步行与 shell 噪声
@@ -477,6 +498,24 @@ daemon 清理的前提是子进程仍在它创建的进程组里。Unix 上主�
 
 此外，daemon 崩溃、连接被强行切断而 holder 也不存在时，普通命令可能遗留；kept terminal 则由 holder 继续持有，直到显式 `closeTerminal()` 或 holder 被杀。所以它接近 `dtach`/`tmux`，但不是绝对容器。
 :::
+
+
+::: details 第 7 题 · 不读不等于不运行
+
+停止读取只是客户端不再消费 stdout，远端进程可能继续执行并产生副作用。取消必须传达给远端并终止进程组，否则会留下孤儿进程。
+
+排查时要确认进程树是否真的退出，尤其是会派生子进程的 shell 命令。
+
+:::
+
+::: details 第 8 题 · 一个给内容，一个给位置
+
+尾部 4 MiB 让 UI 能立刻展示最近输出，不必下载整个历史；absolute offset 给出全局位置，让后续订阅能从准确断点继续。
+
+只有内容没有偏移，会重复或漏读；只有偏移没有内容，首次展示要额外往返。两者配合是长输出场景的常见设计。
+
+:::
+
 
 ## 练习
 

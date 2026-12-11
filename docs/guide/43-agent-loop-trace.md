@@ -32,6 +32,17 @@ description: "把前几章的消息、工具和流式事件组合成一个完整
 | finish | 根据本轮结果决定结束、继续还是保持默认调度 |
 | settled | Pi 层确认重试、压缩和队列都处理完的最终空闲边界 |
 
+### 把一次 run 想成一场戏
+
+| 概念 | 戏剧类比 | 代码里 |
+|---|---|---|
+| run | 整场演出 | 一次 `agent.run()` |
+| turn | 一幕 | 一次请求 + 工具执行 + 收尾 |
+| 事件 | 台词与动作记录 | `agent_start`、`turn_start`、`tool_execution_end` 等 |
+| 消息 | 剧本里写下的内容 | user / assistant / toolResult |
+
+一次 run 可以有多幕（turn）：模型请求工具、工具执行、结果送回，幕就继续；`finishTurn` 决定落幕还是再来一幕。
+
 ## 三个层次
 
 先区分三个容易混在一起的对象：
@@ -346,6 +357,16 @@ interface AgentState {
 
 直接赋值 `agent.state.messages = nextMessages` 会复制顶层数组，但数组里的对象仍共享。`agent.reset()` 可以清空运行状态。不要把“替换数组”误认为“更新 Session 文件”；Pi 的持久化由 `SessionManager` 负责。
 
+### 读 trace 的三条线索
+
+面对一长串事件，按三条线索拆：
+
+1. **消息边界**：`message_start` → 若干 update → `message_end`，看哪条消息正在进行。
+2. **请求快照**：`prepareRequest` 前后看上下文，确认模型实际收到了什么。
+3. **调度决策**：`finishTurn` 返回什么，决定本轮结束还是继续；`agent_end` 只是循环退出，不等于所有后台工作都结束。
+
+初学者最容易把“工具调用事件”当成“工具执行完成事件”。记住：`toolcall_end` 只是模型说完了申请，执行发生在宿主侧，对应的是 `tool_execution_end`。
+
 ## 用伪事件记录器学习
 
 不调用真实模型，也可以写一个记录器：
@@ -432,6 +453,9 @@ rg -n "prepareNextTurn|prepareRequest|finishTurn|agent_end|tool_execution_start"
 4. `finishTurn` 的三个返回路径分别如何影响调度？
 5. 工具完成顺序和历史结果顺序为什么可能不同？
 6. 为什么 Pi 不能只依赖 `agent_end` 判断任务完成？
+7. `turn_end` 与 `agent_end` 在含义上有什么不同？
+8. steering 和 follow-up 为什么能让同一轮继续？
+
 
 ### 参考答案
 
@@ -473,6 +497,21 @@ rg -n "prepareNextTurn|prepareRequest|finishTurn|agent_end|tool_execution_start"
 Pi 因此在更高层提供 `agent_settled`，表示“不会自动继续当前工作”。前端如果只等 `agent_end` 就显示完成，可能在重试开始前错误地闪现“已完成”，随后又出现新的输出。
 :::
 
+::: details 第 7 题 · 一幕结束 vs 整场结束
+
+`turn_end` 表示一次请求—执行—收尾的周期结束，后面可能还有下一幕（工具结果回来后再请求）。`agent_end` 表示整个 run 的消息循环退出。
+
+而且 `agent_end` 之后仍可能有 Pi 层的后续工作，所以判断“任务真的完成了”要看更高层的状态，而不是只看这个事件。
+
+:::
+
+::: details 第 8 题 · 新输入改变了“该不该继续”
+
+steering 是运行途中插入的用户指令，follow-up 是系统在特定条件下安排的下一条输入。它们都让本轮结束后还有事要做，因此调度器不会直接退出。
+
+区别在于来源：steering 来自用户（可用于中途纠偏），follow-up 来自系统安排；两者都要先进入消息历史，再触发下一次请求。
+
+:::
 ## 练习
 
 1. 用伪事件记录器手写一次包含文本、两个 Tool Call 和两个 Tool Result 的事件序列。

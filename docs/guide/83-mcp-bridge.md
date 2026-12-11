@@ -20,6 +20,12 @@ description: "第 58 章解释了 MCP 的概念和 Pi 的暴露模式。本章�
 - 给大输出设置上限，并正确传递 `AbortSignal`。
 - 区分“教学桥接示例”和 Pi 内置 MCP 的命名与暴露策略。
 
+### 桥接是接线员，不是复制工具
+
+`McpClient` 连上 stdio 或 Streamable HTTP Server：`listTools()` 发 `tools/list` 拿到清单；`callTool(name, args, options)` 发 `tools/call` 真正执行。桥接层把 MCP 工具包装成 `AgentTool` 或 Pi `ToolDefinition`，让模型像调用普通工具一样调用它。
+
+清单连接后取一次即可，Server 发 `tools/list_changed` 时再刷新；每次模型请求前都 `listTools()` 只会多一次往返，还可能让同一轮里的工具集合变化。
+
 ## 桥接在系统中的位置
 
 ```mermaid
@@ -84,6 +90,12 @@ await client.connect(
 ```
 
 `pi-mcp` 不支持旧式 HTTP+SSE transport。需要远程连接时，优先确认 Server 是否支持 Streamable HTTP。
+
+### 内容转换有损是常态
+
+MCP 的 `text`、图片和嵌入文本/图片资源可转成模型可见内容；音频、resource link、二进制资源只能给占位文本。`content` 为空但有 `structuredContent` 时，要把它序列化成文本。
+
+`isError: true` 是业务失败，`callTool()` reject 是协议失败；桥接要把两者都变成可理解的 toolResult。大输出必须截断或落盘，并把 `signal`、`timeoutMs` 传给调用。
 
 ## 发现工具
 
@@ -468,6 +480,9 @@ MCP Server 是外部程序或远程服务。桥接时要假设：
 5. 为什么要把 `AbortSignal` 传给 `callTool()`？
 6. 教学桥接的命名为什么不能直接照搬到 Pi 内置 MCP？
 
+7. 为什么工具名要清洗并追加 hash？
+8. 为什么桥接层必须限制输出大小？
+
 ### 参考答案
 
 ::: details 第 1 题 · listTools 与 callTool 分工
@@ -505,6 +520,24 @@ Provider 对工具名有字符集和长度限制，而 MCP Server 常给出 `fil
 
 差别不只是风格：内置命名把 server 来源写进工具名，暴露模式（`codemode` / `deferred` / `direct` / `hidden`）、精确名与通配白名单、`mcp.json` 配置都按这个形状匹配。照搬教学命名会与内置工具冲突，也会让按前缀过滤和 Code Mode 包装失效。
 :::
+
+
+::: details 第 7 题 · Provider 的名字规则与碰撞
+
+MCP Server 常给出 `filesystem.read-file` 这类带点、斜杠的名字，而 Provider 对工具名有字符集与长度限制；清洗后还可能把两个不同工具变成同一个名字。
+
+做法：只保留 `[A-Za-z0-9_]`、超长截断到 64 字符并追加 hash、碰撞也追加 hash。否则请求被拒，或后一个工具覆盖前一个。
+
+:::
+
+::: details 第 8 题 · 第三方输出直接进上下文
+
+MCP Server 可能返回整份文件或海量日志。直接塞进 toolResult 会推高 token 费用、拖慢响应，甚至超过上下文窗口。
+
+要在桥接层截断文本、写明省略了多少，并把完整结果写入文件或附件；调用方通过路径获取全量，而不是让模型吞下全部。
+
+:::
+
 
 ## 下一章
 

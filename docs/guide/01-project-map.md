@@ -145,6 +145,21 @@ flowchart TD
 
 注意第 8 步和第 13 步：模型不是“执行一次函数就结束”，而是在工具结果返回后再次被调用。
 
+### 跟着做：用一张表定位任意功能
+
+地图不是用来背的，是用来查的。读源码遇到一个行为时，按下面三步定位：先判断它属于哪一层，再进对应包，最后用 `rg` 搜符号。
+
+| 你想知道的事 | 先去哪个包 | 再找什么符号 |
+|---|---|---|
+| 请求怎么发给模型 | `packages/ai` | `StreamFn`、Provider 的 `stream` 方法 |
+| 工具调用后为什么再问一次模型 | `packages/agent` | `agentLoop`、`finishTurn` |
+| 为什么弹出“是否信任项目” | `packages/coding-agent` | 信任 / settings 相关入口 |
+| 终端里那块区域怎么画出来 | `packages/tui` | 组件与差分渲染 |
+| `.pi/settings.json` 怎么加载 | `packages/coding-agent` | 配置加载入口 |
+| `agent_settled` 在哪里发出 | `packages/coding-agent` | `rg -n "agent_settled" src` |
+
+定位练习（不需要真跑模型）：用 `rg -n "tool_execution_end" packages` 搜一遍，看看它从哪个包发出、哪些包监听。能回答“谁发、谁收”，就算会用这张地图了。搜不到时也别慌——某个事件可能只在一种运行模式下出现，换关键词再试。
+
 ## 六个核心概念
 
 ### AgentMessage
@@ -189,6 +204,38 @@ agent_settled
 ```
 
 TUI、JSON 模式、RPC 和 SDK 都通过事件观察运行，而不是直接读内部变量。
+
+### 把一次请求摊开成具体数据
+
+概念容易混，是因为它们停留在名词层面。把第 5 步到第 12 步摊成真实结构，边界就清楚了。一次“读取 package.json”的请求，消息数组大致长这样（字段名以实际版本为准，重点是形状）：
+
+```json
+[
+  { "role": "system", "content": "你是 Pi……" },
+  { "role": "user", "content": "读一下 package.json" },
+  {
+    "role": "assistant",
+    "content": [
+      { "type": "text", "text": "" },
+      { "type": "toolCall", "id": "call_1", "name": "read", "arguments": { "path": "package.json" } }
+    ],
+    "stopReason": "toolUse"
+  },
+  {
+    "role": "toolResult",
+    "toolCallId": "call_1",
+    "content": [{ "type": "text", "text": "{ \"name\": \"pi\" ... }" }]
+  }
+]
+```
+
+读这张表时抓住三点：
+
+1. `assistant` 消息里可以同时有 `text` 和 `toolCall` 内容块。`toolCall` 表示“请求宿主执行”，不是“已经执行完”。
+2. `toolResult` 必须带 `toolCallId: "call_1"`，模型靠它把结果和请求配对。ID 对不上，下一轮请求就会被 Provider 拒绝，或模型答非所问。
+3. 这四条消息都在 `packages/ai` 的 `Message` 形状内。而 `AgentMessage` 还可能包含只给 UI 看的自定义消息，请求前由 `convertToLlm` 过滤掉——这就是“内部消息必须转换”的原因。
+
+模型拿到第 4 条后再次被调用，才产生最终文本。所谓“循环”，就是这条消息数组不断变长、模型被反复调用的过程。把这张结构抄到纸上，后面读 `agentLoop` 时它会反复出现。
 
 ## 为什么需要两层 Agent
 
@@ -261,6 +308,8 @@ packages/coding-agent/src/core/sdk.ts
 5. `p2` 和 `p4` 为什么不适合作为初学主线？
 6. 根构建顺序中，为什么 `agent` 在 `ai` 之后？
 
+7. `toolCallId` 对不上会发生什么？为什么它不能省略？
+8. 想查“是谁监听了 `tool_execution_end` 事件”，你会用什么命令、从哪个包开始？
 ### 参考答案
 
 ::: details 第 1 题 · ai 与 agent 包的职责边界
@@ -299,6 +348,22 @@ Session 是追加式树结构：每个 entry 有 `id` 和 `parentId`，可以分
 因为后构建的包可能导入前面包的产物。`packages/agent` 通过 `StreamFn` 使用 `packages/ai` 的类型与构建结果；根 `build` 的顺序是 telemetry → schema → chord → tui → codemode → mcp → ai → durable → env → agent → coding-agent。
 
 如果先构建 `agent`，`ai` 的 `dist` 还不存在，类型解析会直接失败。遇到“找不到 workspace 包”的构建错误，先检查依赖包是否已构建，或直接运行完整的 `npm run build`；不要手动修改 `node_modules`。
+:::
+
+::: details 第 7 题 · toolCallId 的作用
+
+`toolCallId` 是模型请求和工具结果之间的配对键。模型可能在同一条 assistant 消息里发出多个 `toolCall`，每个有不同 ID；宿主执行完后，每个 `toolResult` 必须带回对应的 ID，模型才知道“哪个结果属于哪个请求”。
+
+省略或写错 ID，Provider 会拒绝这条消息（role 顺序或字段不合法），或者模型把结果张冠李戴，给出错误回答。它是工具调用能正确闭环的硬性要求，不是可选装饰。
+
+:::
+
+::: details 第 8 题 · 定位事件监听者
+
+用 `rg -n "tool_execution_end" packages`。事件通常由 `packages/agent` 的循环发出，`packages/coding-agent` 的 UI/RPC/SDK 层监听并渲染；`packages/tui` 只负责把状态画出来，不决定 Agent 逻辑。
+
+定位时问两句：谁 `emit`（发出）、谁 `on`/订阅（监听）。搜到后先读类型定义确认事件字段，再读订阅处的处理函数。这种“发—收”视角，比顺着 `import` 一层层翻要快得多。
+
 :::
 
 ## 下一章

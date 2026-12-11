@@ -154,6 +154,17 @@ mcp__<server>__<tool>
 
 模型看到的 `mcp__github__search_code`，可以拆成 Server `github` 和工具 `search_code`。Codemode 中因为 JavaScript 标识符规则，可能进一步写成 `tools.mcp__github__search_code(...)`。
 
+### MCP 像给 Pi 装通用插座
+
+| 概念 | 类比 | 在 Pi 里 |
+|---|---|---|
+| MCP Server | 外部电器 | 提供 tools、resources 的独立进程或服务 |
+| MCP Client | 插座转换器 | `McpClient` 发起 JSON-RPC 请求 |
+| transport | 插口类型 | stdio、Streamable HTTP 等 |
+| tool exposure | 说明书给不给模型看 | direct / deferred / 关闭等模式 |
+
+“连接成功”只说明插座通电：Server 的进程起来了、协议握上了手。模型能不能看见工具，还要看名称映射与暴露模式——这是排查“工具怎么不出现”的第一条分界线。
+
 ## 四种暴露模式
 
 连接一个 MCP Server 并不代表它的所有工具都会直接占用模型上下文。Pi 提供四种模式：
@@ -236,6 +247,16 @@ MCP 的 `CallToolResult.content` 可能包含文本、图片、嵌入资源等�
 
 工具调用失败、Server 返回 `isError` 或协议错误时，最终应以 `isError: true` 的 tool result 回到 Agent。不要假设 MCP 失败会自动重试；连接层面只对部分网络错误和 408、429、5xx 做有限重试，工具调用本身可能产生副作用，不能盲目重放。
 
+### direct 与 deferred 怎么选
+
+| 模式 | 模型何时知道工具 | 上下文成本 | 适用 |
+|---|---|---|---|
+| direct | 请求一开始就声明工具 schema | 高（每次请求都带） | 少量高频工具 |
+| deferred | 先用 `tool_search` 发现，再按需声明 | 低，多一次查找 | 工具多但很少用 |
+| 关闭/通配过滤 | 不暴露特定工具 | 无 | 安全隔离、最小权限 |
+
+名称是路由与防冲突的关键：同名工具会互相覆盖，所以通常把 Server 名与工具名组合。安全策略应显式白名单——想让 `search` 可见、让 `delete_repo` 完全不可达，就不要把后者声明给模型。
+
 ## 超时与重连
 
 配置中的 `timeout` 是每次请求的超时，默认 60 秒。协议进度通知可以重置计时。这个值与 `McpClient` 内部默认超时属于不同层，排查时要看清错误来自哪一层。
@@ -279,6 +300,9 @@ read_mcp_resource
 4. 为什么不应当把 `npx` 命令写成 `"command": "npx -y some-server"`？
 5. 读取一个不存在资源的错误，应该表现成 tool result 还是让整个 Agent 崩溃？
 
+6. 为什么 Server 名称经常要参与工具名？
+7. 为什么 `npx -y some-server` 不宜写成单个 command 字符串？
+
 ### 参考答案
 
 ::: details 第 1 题 · 从配置到工具调用的链路
@@ -316,6 +340,24 @@ stdio 配置里 `command` 是可执行文件，`args` 是参数数组，Pi 不�
 
 MCP 连接层只对部分网络错误和 408、429、5xx 做有限重试，工具调用本身可能产生副作用，不能盲目重放。把失败降级成结果、把“是否重试”留给模型和调用方，是这套设计的默认分工。
 :::
+
+
+::: details 第 6 题 · 防止不同 Server 的工具重名
+
+两个 Server 都可能提供 `search` 或 `read`。如果只用工具原名，后注册的可能覆盖先注册的，模型调用时会路由到错误的 Server。
+
+组合 Server 名能保持唯一，也让错误信息里能看出工具来自哪个服务，便于排查。
+
+:::
+
+::: details 第 7 题 · 参数数组不会启动 shell 解析
+
+把整条命令写成一个字符串，启动器可能通过 shell 解析，带来空格、引号和注入风险；写成 `command` 加 `args` 数组，参数会原样传给进程。
+
+另外，`-y` 会自动下载包，版本不固定且需要网络，生产环境应固定版本或本地安装后再启动。
+
+:::
+
 
 ## 下一章
 

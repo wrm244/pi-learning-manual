@@ -33,6 +33,18 @@ description: "第 40 章开始讲消息和 Token。本章先补上很多 Node �
 | Stream | 逐块返回文本、thinking 或工具调用事件 |
 | Adapter | 把 Provider 差异转换成统一消息结构的代码 |
 
+### 三层分工：SDK、Adapter、Agent Loop
+
+把模型接入想成电器与插座的关系：
+
+| 层 | 类比 | 职责 |
+|---|---|---|
+| Provider SDK | 厂商电器（说方言） | 发 HTTP、处理流式协议、认证格式 |
+| Provider Adapter | 统一插座 | 把不同 SDK 的输出归一成同一种事件与消息 |
+| Agent Loop | 只认插座的用电器 | 只处理统一消息与工具调用，不关心厂商是谁 |
+
+这条分界线非常实用：新接一家模型厂商时，只改 Adapter，不动 Agent Loop；否则每加一家都要改核心循环，bug 会成倍增长。
+
 ## Provider SDK 放在哪一层
 
 一个常见误解是把 Provider SDK 直接写进 Agent Loop。这样会导致 Agent Loop 被各家 API 的形状绑死。
@@ -192,6 +204,16 @@ credential store
 
 Pi 的 `packages/ai` 包含 auth 解析、credential store 和 OAuth 支持。扩展和 SDK 应通过公开 API 获取认证状态，不要自己读取用户配置文件。
 
+### 认证方式怎么选
+
+| 方式 | 典型场景 | 注意点 |
+|---|---|---|
+| API key | 服务器、CI、后台任务 | 放进环境变量或密钥管理，不进代码库 |
+| OAuth | 用户交互式登录 | 要处理刷新、过期与用户授权界面 |
+| 本地 Provider | 本机模型服务 | 可能不需要 key，但要限制监听地址 |
+
+三条硬规则：**凭据不打印到日志、不写进 Session、不发给浏览器**。日志里只记 Provider 名称和“认证成功/失败”，不记 key 本身；`Authorization` 请求头在记录请求时必须先脱敏。
+
 ## 凭据不要进入日志
 
 Provider adapter 是最容易泄露凭据的位置。常见泄露路径：
@@ -322,6 +344,9 @@ async function* fakeStream(request) {
 3. 为什么 `AbortSignal` 必须在创建 Provider 请求时传入？
 4. 流式事件中的 `text_delta` 和最终 `AssistantMessage` 是什么关系？
 5. 哪些 Provider 信息可以记录到日志，哪些不能？
+6. 假 Provider 为什么要固定输出，而不是调用真实模型？
+7. Provider 的错误为什么要转换成应用自己的错误类型？
+
 
 
 ### 参考答案
@@ -356,6 +381,21 @@ async function* fakeStream(request) {
 不能记录：`apiKey`、`token`、`authorization`、`cookie`，以及完整 request body——它可能含用户隐私或注入内容。特别要提防间接泄露：记录整个 HTTP request 对象、把异常里的请求对象序列化、或把配置文件内容写进 tool result。`packages/ai` 的 adapter 是最容易踩这个坑的位置，第 37 章的 `redactHeaders` 等脱敏方法应直接复用。
 :::
 
+::: details 第 6 题 · 测试需要确定性
+
+真实模型每次输出不同、要花钱、要联网，还受限流影响。假 Provider 用固定输出把“循环是否正确”“事件是否按顺序到达”变成可重复验证的问题。
+
+它的价值不在于像真模型，而在于**把外部不确定性挡在测试之外**。本章实验里验证的稳定性、取消、流结束后合并消息，都是靠这一点才可测。
+
+:::
+
+::: details 第 7 题 · 上层不该认识每家厂商的错误
+
+不同 SDK 的错误类型、字段和重试信号各不相同。如果 Agent Loop 直接读它们，就要为每家厂商写分支。Adapter 把错误归一成应用类型（含 `retryable`、可展示消息、是否可恢复），上层只需处理一种。
+
+好处还包括：日志格式统一、重试策略统一、面向用户的错误信息不会被厂商内部细节泄露。
+
+:::
 ## 下一章
 
 第 40 章从 LLM、Token 和消息角色开始讲模型 API 的基本单位。第 39 章的 Adapter 会把这些基本单位送到真实或假的 Provider。

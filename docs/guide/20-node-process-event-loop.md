@@ -26,6 +26,21 @@ description: "理解 Node.js 进程、事件循环、宏任务、微任务、`pr
 | `nextTick` | Node 在微任务之前安排的一类高优先级回调队列 |
 | ref | 让事件循环保持存活的一项资源引用，例如定时器或打开的 socket |
 
+### 把事件循环想成只有一个厨师的餐厅
+
+Node 主线程像餐厅里**唯一一位厨师**：他一次只能炒一道菜（同步代码跑在调用栈上），但可以通过后厨帮工（libuv 线程池）和网络订餐系统处理慢活。
+
+| 你写的代码 | 属于哪张单 | 什么时候轮到 |
+|---|---|---|
+| 普通同步语句 | 手上的菜 | 立刻，打断不了 |
+| `process.nextTick(cb)` | 最高优先级插队单 | 当前操作结束后马上清空 |
+| `Promise.then(cb)` | 微任务单 | nextTick 之后、下一个宏任务之前 |
+| `setTimeout(cb, 0)` | timers 阶段单 | 定时器到期后 |
+| `setImmediate(cb)` | check 阶段单 | poll 阶段之后 |
+| 文件 / 网络回调 | poll 阶段单 | I/O 完成时 |
+
+所以一个 `while(true)` 会让厨师永远停在手上那道菜，网络回调、定时器一律进不来；这不是多线程语言里“另一个线程会接手”的场景。
+
 ## Node 不是“多线程 JavaScript”
 
 一个 Node 进程通常只有一个 JavaScript 主线程：
@@ -291,6 +306,24 @@ node /tmp/event-loop.mjs
 
 多次运行，理解为什么定时器与 `setImmediate` 的精确顺序不应被业务依赖。
 
+### 判断执行顺序的三条规则
+
+1. **同步代码全部先跑完**，包括 `console.log`。
+2. 每个宏任务之间，先清空 `nextTick` 队列，再清空 Promise 微任务队列；微任务里继续追加的微任务也会被清空。
+3. `setTimeout(fn, 0)` 与 `setImmediate(fn)` 的先后**不应被依赖**：首次进入事件循环时受进程启动耗时影响，稳定之后通常 `setImmediate` 更早。
+
+把这段代码写在纸上手动排一次序，比背阶段名更有效：
+
+```js
+console.log(1);
+Promise.resolve().then(() => console.log(2));
+process.nextTick(() => console.log(3));
+setTimeout(() => console.log(4), 0);
+setImmediate(() => console.log(5));
+console.log(6);
+// 稳定输出：1, 6, 3, 2，然后 4 与 5 的顺序视环境而定
+```
+
 ## 自测
 
 1. Node 的主线程被死循环占用时，网络回调还能执行吗？
@@ -298,6 +331,9 @@ node /tmp/event-loop.mjs
 3. 为什么 `setTimeout(0)` 和 `setImmediate` 的顺序不应被依赖？
 4. Node 进程为什么可能迟迟不退出？
 5. `process.exit()` 与设置 `process.exitCode` 有什么区别？
+6. 为什么 Promise 微任务可能让 I/O 回调“饥饿”？
+7. `process.exit()` 与设置 `process.exitCode` 对未完成任务的影响有何不同？
+
 
 ### 参考答案
 
@@ -331,6 +367,21 @@ node /tmp/event-loop.mjs
 `process.exit()` 立即终止进程，可能跳过 `finally`、缓冲写入和清理逻辑。因此优先设置 `exitCode`，只有必须强制结束时才直接 `exit()`。
 :::
 
+::: details 第 6 题 · 微任务会一直插队
+
+Node 会在回到事件循环下一阶段之前，**清空整个微任务队列**。如果某个微任务又往队列里追加微任务（例如递归 `Promise.resolve().then(...)`），这个清空动作就永远做不完，poll 阶段的 I/O 回调得不到执行机会，表现为“服务器像卡死但 CPU 满负荷”。
+
+修复方式是把后续工作切成宏任务：`setImmediate(() => ...)` 或 `setTimeout(() => ..., 0)`，让事件循环有机会先处理 I/O。
+
+:::
+
+::: details 第 7 题 · 立即退出 vs 自然退出
+
+`process.exit()` 立刻终止进程，未完成的异步写文件、未 flush 的日志、未关闭的 socket 都可能被截断——它适合无法恢复的致命错误。
+
+`process.exitCode = 1` 只是设置最终退出码，不打断当前任务；事件循环排空后进程自然退出，挂起的工作有机会完成。普通脚本和命令优先用 `exitCode`，CLI 在解析完参数后再决定退出码。
+
+:::
 ## 练习
 
 1. 在实验脚本中加入一个未清除的 `setInterval`，观察进程为什么不退出，再用 `clearInterval` 修复。

@@ -26,6 +26,18 @@ description: "掌握 Node CLI 程序的三个基础输入：命令行参数、�
 | `cwd` | 当前工作目录，相对路径解析的起点 |
 | 启动上下文 | 进程启动时决定的参数、环境和目录组合 |
 
+### 三个来源各管什么
+
+启动一个 Node 程序时，三样东西经常被混在一起：
+
+| 来源 | 它是什么 | 典型的用途 | 常见坑 |
+|---|---|---|---|
+| `process.argv` | 启动命令拆出的参数数组 | 文件名、选项、位置参数 | `[0]` 是 node 本身，`[1]` 才是脚本 |
+| `process.env` | 进程级环境变量，全是字符串 | 密钥、模式开关、端口 | `"false"` 也是真值；不要写进日志 |
+| `process.cwd()` | 进程的当前工作目录 | 相对路径的基准 | 取决于你在哪个目录敲命令，不取决于脚本放在哪 |
+
+一句话记忆：**argv 说“这次要做什么”，env 说“在什么环境里做”，cwd 说“从哪个目录开始找文件”。**
+
 ## 三个不同来源
 
 ```text
@@ -317,6 +329,18 @@ cd /tmp && node /tmp/context.mjs --demo
 PI_CODING_AGENT_DIR=/tmp/pi-profile node /tmp/context.mjs
 ```
 
+### 启动上下文排查清单
+
+命令行工具出现“读不到文件 / 配不上密钥”时，按这个顺序打印：
+
+1. `process.argv`：确认参数有没有被 shell 吞掉、有没有引号问题。
+2. `process.cwd()`：确认相对路径的基准目录，而不是你以为的目录。
+3. `import.meta.url` → `fileURLToPath`：确认脚本真实位置，资源文件应相对它定位。
+4. 只打印 `process.env` 的**键名**（不是值），确认所需的键存在。
+5. 检查配置目录 helper（如 `getAgentDir()`）是否被覆盖，且是否在每次使用时重新计算。
+
+第 4 条是安全红线：环境变量常放 API Key，完整打印等于把密钥写进日志。
+
 ## 自测
 
 1. `process.argv[0]`、`[1]`、`[2]` 分别是什么？
@@ -324,6 +348,9 @@ PI_CODING_AGENT_DIR=/tmp/pi-profile node /tmp/context.mjs
 3. `process.cwd()` 与脚本目录为什么可能不同？
 4. 为什么不建议长期运行的服务调用 `process.chdir()`？
 5. Pi 为什么要求每次读取 `getAgentDir()`，而不是缓存配置路径？
+6. `--` 分隔符在参数解析里有什么用？
+7. 为什么判断布尔开关不能写 `process.env.DEBUG === true`？
+
 
 ### 参考答案
 
@@ -357,6 +384,21 @@ PI_CODING_AGENT_DIR=/tmp/pi-profile node /tmp/context.mjs
 如果在模块加载时就把路径缓存进模块级常量，那一刻读到的还是默认的 `~/.pi/agent`，同一次运行就会混用两个配置目录：一半文件写进新目录、一半写进旧目录。代价只是一次环境变量读取，没有必要冒这个风险。
 :::
 
+::: details 第 6 题 · 让后面的参数原样透传
+
+`--` 之后的参数不再被本程序当选项解析。比如 `node cli.mjs -- --verbose file.txt`，`--verbose` 会作为普通位置参数传给下游命令或工具，而不是触发本程序的 verbose 开关。
+
+这在包装外部命令时尤其重要：否则用户输入里以 `-` 开头的文件名会被误认成选项。
+
+:::
+
+::: details 第 7 题 · 环境变量没有布尔类型
+
+`process.env` 的每个值都是字符串（或 `undefined`）。`process.env.DEBUG === true` 永远为 `false`，因为字符串 `"true"` 不等于布尔 `true`。
+
+正确写法是 `process.env.DEBUG === "1"` 或 `=== "true"`；同时区分 `undefined`（没设置）与 `""`（设置了空字符串）。直接写 `if (process.env.DEBUG)` 也有坑：`DEBUG=false` 是字符串，依然为真。
+
+:::
 ## 练习
 
 1. 打印 `process.argv`，分别以 `node args.mjs`、`node args.mjs a b` 和 `node args.mjs --name=pi` 运行。

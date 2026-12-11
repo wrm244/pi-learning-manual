@@ -33,6 +33,17 @@ description: "理解 Compaction 解决什么问题，以及它不做什么：为
 | `overflow` | Provider 报告超出上下文后被动恢复 |
 | `manual` | 用户、RPC 或扩展显式请求的压缩 |
 
+### 压缩像做读书笔记，不是销毁原书
+
+| 概念 | 类比 | 在代码里 |
+|---|---|---|
+| 原始 entry | 原书 | Session 文件里一条不动 |
+| 摘要 | 读书笔记 | `compaction` entry，概括更早历史 |
+| 切点 | 笔记写到第几页 | `firstKeptEntryId` 之前的消息被概括 |
+| 保留窗口 | 最近仍摊开的几页 | `keepRecentTokens` 控制 |
+
+压缩解决的是**预算**问题，不是**记忆删除**问题：原始历史仍在，必要时仍可从文件里读到。摘要只是放进下一次请求的简化版本。
+
 ## 问题
 
 Agent 的一次长任务可能有：
@@ -201,6 +212,18 @@ flowchart TD
 如果该 kept entry 在当前路径找不到，回退到上一个 compaction 后的下一条可用 entry。
 
 retain-none 压缩会把自身 ID 写入 `firstKeptEntryId`，表示没有旧原文保留；下一次压缩从它之后开始。
+
+### 摘要模板速记：五个必填区
+
+一份可用的压缩摘要至少包含：
+
+1. **Goal**：用户到底想做什么。
+2. **Constraints & Preferences**：不能破的规则与偏好。
+3. **Progress**：Done / In Progress / Blocked 三段，说明做到哪、卡在哪。
+4. **Key Decisions**：已定的技术选择与理由，避免模型反复推翻。
+5. **Next Steps**：下一步具体动作，让新上下文能无缝接手。
+
+再加 **Critical Context**：文件路径、标识符、错误原文等必须逐字保留的细节。摘要是有损的，精确信息要靠原始文件或工具重新读取。
 
 ## 摘要包含什么
 
@@ -440,6 +463,9 @@ rg -n "DEFAULT_COMPACTION_SETTINGS|keepRecentTokens|findCutPoint|firstKeptEntryI
 5. `reserveTokens` 和 `keepRecentTokens` 各控制什么？
 6. overflow 恢复失败后，`context_edit` omission 会怎样？
 7. 为什么摘要不能代替精确文件读取？
+8. overflow 恢复失败后，为什么不能简单重试同一请求？
+9. 摘要里为什么要保留 Blocked 和 Key Decisions？
+
 
 
 ### 参考答案
@@ -492,6 +518,21 @@ overflow 恢复的顺序是：先保存失败的 assistant 消息，走完 `turn
 Compaction 也不能代替业务数据库、精确搜索，或掩盖有 bug 的工具。把它当成“让上下文继续够用”的手段，而不是“永久保存所有旧细节”的机制；需要可检索的原始信息，Session 文件和外部存储才是来源。
 :::
 
+::: details 第 8 题 · 失败的根源是上下文太大
+
+overflow 的根因是当前上下文超出窗口。原样重试会发送同样大的请求，再次失败，只会浪费时间和 token。
+
+必须先缩小上下文：用压缩摘要替换更早历史、用 `context_edit` 省略大工具输出，必要时降低 `maxTokens`。只有改变了请求大小，重试才有意义。
+
+:::
+
+::: details 第 9 题 · 这两段最容易被“重新发明”丢掉
+
+Blocked 记录了之前的失败原因，不保留的话模型会重复踩同一个坑；Key Decisions 记录了已经拍板的选择，不保留的话模型可能重新讨论、推翻先前结论。
+
+摘要的目标不是“把话说短”，而是“让接手者继续往前走”。进度类字段正是为了实现这个目标。
+
+:::
 ## 练习
 
 1. 用 20 条消息构造一次压缩，标出保留消息和摘要覆盖范围。

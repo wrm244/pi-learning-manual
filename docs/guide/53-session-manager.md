@@ -113,6 +113,17 @@ Header 记录：
 
 不同类型读取时必须按 tagged union 处理，不能靠“有没有某个字段”猜类型。
 
+### 存储账与投影账是两本账
+
+| 视角 | 内容 | 谁在读 |
+|---|---|---|
+| 磁盘账 | Session 文件里全部 entry，包括旧分支与被压缩的历史 | `SessionManager`、调试工具 |
+| 投影账 | 从当前 `leafId` 回溯到根得到的可见历史 | `buildSessionProjection()` |
+| 请求账 | 投影再经 `context_edit`、compaction 等处理后发给模型 | `buildSessionContext()` |
+| 内存账 | 一次 run 中不断追加的 `AgentMessage` | Agent Loop |
+
+四本账可以同时不同：磁盘上有十条消息，投影只走当前分支的六条，请求里更早的三条被摘要替代，内存里正流式生成第十一条。混淆它们，就会误以为“压缩删了历史”或“分支丢了消息”。
+
 ## 追加式树
 
 Session 不使用“删除中间消息再重写文件”的方式。所有变化都是追加：
@@ -242,6 +253,17 @@ Compaction entry 保存：
 原始消息不删除。这样用户可以查看详细历史，模型只接收摘要。
 
 注意：compaction 不是“重新开始”。它必须保留足够近期上下文、工具状态和用户约束，否则模型可能忘记正在做的任务。
+
+### custom 与 custom_message 怎么选
+
+| Entry | 会不会进模型上下文 | 适合放什么 |
+|---|---|---|
+| `custom` | 不会，默认只对扩展和调试可见 | 游标、UI 状态、外部系统 ID |
+| `custom_message` | 会，作为一条消息参与投影 | 需要让模型看见的注释或补充 |
+| `context_edit` | 不增加消息，只把已有输出标记为省略 | 巨大的工具输出 |
+| `compaction` | 用摘要替代更早历史 | 旧上下文的概括 |
+
+经验法则：给机器看的状态用 `custom`，给模型看的文字用 `custom_message`。把状态塞进 `custom_message` 会无谓占用上下文；把模型需要的信息放进 `custom` 会导致它在下一次请求里“失忆”。
 
 ## 写入
 
@@ -382,6 +404,9 @@ for await (const line of lines) {
 5. 为什么两个 Pi 进程不能安全地同时写同一个 Session？
 6. `buildSessionProjection()` 和 `buildSessionContext()` 的职责有什么不同？
 
+7. 为什么 `fork` 会创建新文件，而 `branch()` 不会？
+8. 一行 JSONL 损坏后，为什么通常只影响那一条 entry？
+
 ### 参考答案
 
 ::: details 第 1 题 · 存储历史与模型上下文
@@ -419,6 +444,24 @@ Session 文件是追加式存储树：header 加所有 entry，包含多个分�
 
 `buildSessionContext()` 只返回模型实际需要的 `{ messages, thinkingLevel, model }`，把 entry 转成标准消息并应用压缩和上下文编辑。UI 可能需要所有分支、原始工具事件和 `custom` 状态；模型只应看到当前分支中允许它看到的内容，所以不能把 projection 直接当成请求上下文。
 :::
+
+
+::: details 第 7 题 · 一个是复制会话，一个是切换分支
+
+`branch()` 只是在同一个 Session 文件里把 `leafId` 移到旧 entry，不写新文件；历史仍在原来的树上。
+
+`fork` 则是把某条路径复制到一个全新的 Session 文件，适合“从这段对话派生一个独立会话”的场景：新会话可以独立演化，不干扰原文件。
+
+:::
+
+::: details 第 8 题 · 行与行没有语法依赖
+
+JSONL 每行都是独立的 JSON 对象。解析器逐行处理：遇到坏行跳过或报错，其他行的边界仍然清晰。
+
+这就是为什么追加式格式比“一个大 JSON 数组”更健壮：数组里一个逗号错误会让整份文件失效。代价是加载方必须自己决定如何处理坏行。
+
+:::
+
 
 ## 练习
 

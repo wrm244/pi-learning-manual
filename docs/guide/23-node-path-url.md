@@ -26,6 +26,20 @@ description: "区分文件系统路径和 URL，掌握 `path.join`、`path.resol
 | URL 编码 | 把空格、中文等字符转换成百分号编码 |
 | 符号链接 | 一个路径指向另一个路径的文件系统对象 |
 
+### 把路径和 URL 想成两种地址
+
+文件路径（`/Users/river/a.txt`）和 `file://` URL 都是“地址”，但语法和规则不同：
+
+| 操作 | 用什么 | 为什么 |
+|---|---|---|
+| 拼目录 | `path.join` | 只拼接并规范化，不重置基准 |
+| 从根重算 | `path.resolve` | 遇到以 `/` 开头的参数会从根开始 |
+| 取文件名 / 目录名 | `path.basename` / `path.dirname` | 不依赖字符串切分 |
+| `import.meta.url` → 路径 | `fileURLToPath` | URL 有编码和协议头，不能直接 `fs.readFile` |
+| 路径 → URL | `pathToFileURL` | 给浏览器或 ESM 导入用 |
+
+特别记住：`join("/a", "/b")` 得到 `/a/b`（拼接），`resolve("/a", "/b")` 得到 `/b`（以第二段为准）。
+
 ## 文件路径不是 URL
 
 ```text
@@ -246,6 +260,17 @@ console.log(fileURLToPath(url));
 
 不要先写一堆 `try/catch` 把错误吞掉。先让真实路径显示出来，通常一眼就能发现是 cwd、扩展名还是 URL 编码的问题。
 
+### 编码与解码：谁负责做什么
+
+| 函数 | 作用 | 常见误用 |
+|---|---|---|
+| `encodeURIComponent` | 编码查询参数、路径片段 | 用来编码整个 URL（会把 `:` `/` 也编码） |
+| `decodeURIComponent` | 还原被编码的片段 | 对整个 URL 解码后误伤 `%2F` 等特殊字符 |
+| `new URL(input, base)` | 解析相对 URL | 把 `request.url` 当完整 URL 直接 new |
+| `fileURLToPath` | 处理 `%20`、盘符、协议头 | 用字符串 `replace("file://", "")` 凑合 |
+
+处理用户给的路径时，先 `resolve` 得到绝对路径，再确认它仍在允许的目录内——这是路径穿越防护的基本功。
+
 ## 自测
 
 1. `join` 和 `resolve` 的区别是什么？
@@ -253,6 +278,9 @@ console.log(fileURLToPath(url));
 3. URL 编码如何影响文件路径？
 4. 为什么路径安全判断不能只比较字符串？
 5. Pi 为什么集中管理资源路径 helper？
+6. 为什么 `path.join("/a", "/b")` 不会得到 `/b`？
+7. 为什么比较路径包含关系时要先 `realpath`？
+
 
 ### 参考答案
 
@@ -286,6 +314,21 @@ URL 的 `pathname` 保留百分号编码：`new URL("http://localhost:3000/files
 `src/config.ts` 在模块开头把 `import.meta.url` 转成 `__filename` / `__dirname` 一次，业务代码通过它的 helper 取资源，就不会各处重复这段转换、也不会写出行为不一致的路径。如果改用相对 `process.cwd()` 的路径，用户从其他目录启动 `pi` 时就会找不到资源。
 :::
 
+::: details 第 6 题 · join 只拼接，resolve 才重置
+
+`join` 把各段用分隔符连起来再规范化，它不会因为某一段以 `/` 开头就丢弃前面的部分，所以得到 `/a/b`。`resolve` 则从右往左处理，遇到绝对路径就把之前的结果全部丢掉，得到 `/b`。
+
+想“在当前目录下找 b”，用 `join` 或直接拼相对段；想“以用户输入的绝对路径为准”，用 `resolve` 并检查是否越界。
+
+:::
+
+::: details 第 7 题 · 字符串路径不等于真实位置
+
+符号链接会让两条字符串路径指向同一处，或让看起来在允许目录内的路径实际指到外面。比如 `data/link -> /etc`，字符串判断 `startsWith(dataDir)` 会放行，真实访问却跳出沙箱。
+
+`realpath` 解析符号链接并返回真实绝对路径；先对允许目录和待检查路径都做 `realpath`，再判断包含关系，才能防住这类穿越。
+
+:::
 ## 练习
 
 1. 比较 `join("/tmp", "a", "..", "b")` 与 `resolve("/tmp", "a", "..", "b")` 的结果。

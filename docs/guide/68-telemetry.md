@@ -47,6 +47,16 @@ await telemetry.startSpan({ name: "request" }, async (span) => {
 
 代价是 API 参数变多，调用者必须主动传播。
 
+### 遥测像给每次请求装行车记录仪
+
+| 概念 | 类比 | 作用 |
+|---|---|---|
+| Trace | 一趟完整行程 | 一次请求从入口到结束 |
+| Span | 行程中的一段 | 模型请求、工具调用等子操作 |
+| Metric | 仪表盘读数 | 计数、耗时分布等聚合值 |
+
+Pi 不依赖“全局 current span”，而是显式传递 telemetry context。这样并发请求不会互相串线，跨进程调用也能通过 inject/extract 延续同一个 trace。
+
 ## 核心概念
 
 ```mermaid
@@ -363,6 +373,14 @@ import { renderTrace } from "@earendil-works/pi-telemetry/render";
 
 把渲染放在独立入口，避免所有应用都加载它。
 
+### 失败隔离与低基数属性
+
+遥测失败不能影响业务控制流：`NOOP_TELEMETRY_CONTEXT` 让代码在没有适配器时照常运行，适配器抛错也应被吞掉或上报到 stderr，而不是中断 Agent。
+
+metric label 要保持低基数：user ID、请求 ID 这类高基数值会产生海量时间序列，拖垮存储与查询。应该把它们放到 span 属性或日志里，而不是 label。
+
+link 与 parent 不同：parent 表示调用层级（谁触发谁），link 表示“有关联但不属于同一条时间线”，例如跨会话的因果引用。
+
 ## 失败隔离
 
 遥测 adapter 不应改变业务结果。契约要求：
@@ -407,6 +425,9 @@ import { renderTrace } from "@earendil-works/pi-telemetry/render";
 5. counter、up-down counter 和 histogram 各适合什么？
 6. 为什么 user ID 不应作为 metric label？
 7. `NOOP_TELEMETRY_CONTEXT` 为什么不会改变业务控制流？
+
+8. 为什么 span link 不能替代 parent？
+9. 为什么关闭遥测时还要保留 no-op context？
 
 ### 参考答案
 
@@ -453,6 +474,24 @@ user ID 的取值集合几乎无限，把它当 metric label 会让每个用户�
 
 因此业务代码不需要到处写 `if (telemetryEnabled)`，控制流和异常路径与真实 adapter 一致。这也是 adapter 契约的要求：遥测失败或未启用都不能改变业务结果，callback 恰好调用一次，同步 throw 应变成 rejected Promise。
 :::
+
+
+::: details 第 8 题 · 一个表层级，一个表关联
+
+parent 决定 trace 树结构与时间包含关系，父子 span 通常构成一次调用的嵌套；link 只是把两个独立 trace 关联起来，不形成包含关系。
+
+把跨会话引用写成 parent，会让 trace 树失真，排查时误以为某个操作属于另一趟请求。
+
+:::
+
+::: details 第 9 题 · 让业务代码不必写 if
+
+如果关闭遥测就没有 context，业务代码到处都要判断“有没有适配器”，反而污染控制流。no-op context 提供相同 API，调用照常发生但没有副作用。
+
+这也是 Pi 能把遥测当“可插拔观测层”的原因：开启、关闭、切换 adapter 都不改业务代码。
+
+:::
+
 
 ## 练习
 

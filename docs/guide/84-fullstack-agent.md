@@ -27,6 +27,12 @@ description: "本章把前面分散的知识串成一个可运行的 Node.js 应
 - SSE 是长连接，客户端断开时必须清理订阅。
 - JSONL 的每一行必须是完整 JSON。
 
+### 三个边界像接力赛
+
+HTTP API 接请求、返回 `runId`，不执行模型；Runner 在后台跑 Agent Loop；Store 同时承接内存数组与 JSONL 追加；SSE 只把 Store 里的事件推给浏览器。
+
+把模型调用塞进 HTTP 请求，会让长任务撞上代理超时；把事件推送塞进 Runner，会让每个订阅者都触发一次执行。职责分开，替换 Provider 时才只需动 Runner。
+
 ## 系统架构
 
 ```mermaid
@@ -46,6 +52,12 @@ flowchart LR
 1. HTTP API 只负责接收请求和返回 run id。
 2. Runner 在后台执行 Agent Loop，不阻塞 HTTP 响应。
 3. SSE 只负责把事件从 Store 推给客户端，不执行模型。
+
+### 事件日志是断线恢复的唯一依据
+
+`appendEvent()` 同时更新内存数组、通知 listeners、追加 JSONL：内存给当前订阅者实时增量，文件给重启后的审计与恢复。
+
+`run_end` 是 SSE 里的业务完成信号，不等于 HTTP 响应结束；响应早在创建 run 时就用 `202` 返回了。幂等键只防“重复创建 run”，工具副作用是否幂等是另一回事。
 
 ## 事件协议
 
@@ -711,6 +723,9 @@ SSE 流只能写合法事件或注释。调试日志应写 stderr 或独立日�
 5. 客户端断开后不清理监听器会发生什么？
 6. 为什么 SSE 头要在所有校验之后发送？
 
+7. 为什么把 `run_end` 当成 HTTP 响应结束会出问题？
+8. 为什么示例服务器重启后 `GET /api/runs/:id` 仍返回 404？
+
 ### 参考答案
 
 ::: details 第 1 题 · 为什么返回 202
@@ -748,6 +763,24 @@ SSE 连接的粒度是 run，但事件会进入日志、审计和多个 run 混�
 
 所以要先完成 `runs.get(runId)` 这类可能失败的检查，再写 `text/event-stream` 头。路由的 `catch` 里同样要判断 `res.headersSent`：未发送就返回 JSON 500，已发送只能结束响应。
 :::
+
+
+::: details 第 7 题 · 两个通道的生命周期不同
+
+HTTP 响应在 `POST /api/runs` 时就结束了，返回的是 `202` 和 `runId`；`run_end` 是后来通过 SSE 推送的业务事件。
+
+若在 SSE 里尝试再写一次 HTTP JSON，会破坏协议流；客户端应把 `run_end` 当作 run 的状态变化，而不是响应体。
+
+:::
+
+::: details 第 8 题 · 事件文件不等于运行状态
+
+示例把事件追加到 `.agent-data`，但启动时没有扫描目录重建 `runs` 内存状态。`loadEvents()` 只是恢复的第一步，完整恢复还要重建 run 表并标记被中断的 run。
+
+这正是“骨架不是平台”的含义：持久化事件只是素材，状态机恢复仍需显式实现。
+
+:::
+
 
 ## 下一章
 

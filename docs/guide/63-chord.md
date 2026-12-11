@@ -101,6 +101,18 @@ Contract 不是“随便约定一个字符串”。它同时服务于：
 - 版本兼容检查。
 - 权限和 admission。
 
+### Chord 给对象发身份证，而不是交出钥匙
+
+| 概念 | 类比 | 含义 |
+|---|---|---|
+| Contract | 对象类型的设计图 | 描述有哪些方法/字段，不绑定具体进程 |
+| Host | 对象实际居住的机器 | server、worker、浏览器标签等 |
+| Facet | 某个 host 上“这个对象怎么用”的声明 | 把 Contract 绑定到 host |
+| Reference | 身份证号 | 调用方持有它，而不是对象本体 |
+| Principal | 谁在调用 | 与 type、params 一起决定能否定位到实例 |
+
+调用方拿到 reference 后，每次调用都要带 principal。系统据此找到对应 host 上的实例，并检查这次调用是否被允许。
+
 ## Facet：某个 host 上的声明
 
 Facet 是一个插件针对某个 host 的声明，包含：
@@ -249,6 +261,14 @@ sequenceDiagram
 
 这对应第 34 章的边界校验思想：插件代码是可信边界内的代码，但仍然是可能出错的输入。
 
+### Chord 与 Durable 分工不同
+
+Chord 解决“**对象在哪里、谁能调用它**”：跨进程的对象定位、facet 声明、principal 权限、热重载。
+
+Durable 解决“**调用做到哪一步、崩了怎么继续**”：持久化阶段、检查点与幂等。
+
+热重载不能直接丢掉旧对象内存：进行中的任务可能还引用旧实例或其状态，粗暴替换会中断调用。`local` 类型不按 principal 分实例，因为它代表进程内的共享对象，而不是某个用户的私有状态。
+
 ## Chord 与 Durable 的关系
 
 ```mermaid
@@ -290,6 +310,9 @@ Durable 使用 Chord 的 document、store、context 和跨进程能力。p4 再�
 4. `local` 类型为什么不按 principal 分实例？
 5. Chord 和 Durable 的职责边界是什么？
 
+6. 为什么调用方只拿 reference，而不是直接持有对象？
+7. 热重载为什么不能把旧对象内存全部丢掉？
+
 ### 参考答案
 
 ::: details 第 1 题 · 四个概念的分工
@@ -321,6 +344,24 @@ Chord 是跨进程**对象运行时**：host、link、contract、facet、referen
 
 Durable 是**持久执行**框架：Conversation/Entry、Document、Task checkpoint、Submission、`resume()`、`sleepUntil`、Signal。它回答“崩溃后从哪继续、重试怎么不重复执行”。Durable 用 Chord 的 document、store、context 和跨进程能力；p4 再搭在两者之上。
 :::
+
+
+::: details 第 6 题 · 对象可能住在别的进程里
+
+服务器、Worker、浏览器标签是不同的执行环境，跨进程无法传递真实对象引用。reference 是可序列化的定位信息（类型、参数、principal）。
+
+这同时带来安全收益：调用方只能通过受控通道发消息，不能直接改对象内部状态。
+
+:::
+
+::: details 第 7 题 · 进行中的调用还指向旧实例
+
+热重载换的是代码与对象声明，但已经发起的调用可能持有旧实例、未完成的任务和临时状态。全部丢掉等于中断这些工作。
+
+稳妥做法是让新代码准备好后再切换（类似 p4 的 Apply），旧实例继续服务现有调用，直到它们自然结束。
+
+:::
+
 
 ## 练习
 

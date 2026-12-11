@@ -36,6 +36,17 @@ description: "理解 `packages/ai` 在 Pi 中的位置，并分清几个经常�
 | `complete()` | 等待完整结果 |
 | `stream()` | 逐事件产生增量，最后仍要取完整结果 |
 
+### pi-ai 像一个翻译局
+
+| 概念 | 类比 | 在 pi-ai 里 |
+|---|---|---|
+| Provider | 说不同语言的供应商 | OpenAI、Anthropic、Google 等 |
+| API | 供应商提供的接口方言 | responses、messages、generateContent 等 |
+| Model | 具体产品线 | `gpt-5`、`claude-sonnet-4` 等 |
+| Models collection | 翻译局的地址簿 | 按模型 ID 查到 provider + api + 能力参数 |
+
+同一个 Provider 可能有多种 API，同一个模型 ID 也可能由不同 Provider 提供。地址簿（collection）负责把请求路由到正确组合。
+
 ## pi-ai 负责什么
 
 `@earendil-works/pi-ai` 是模型访问层。它负责：
@@ -375,6 +386,15 @@ if (model && hasApi(model, "anthropic-messages")) {
 
 不要在通用层硬编码某个 Provider 的选项。
 
+### 选模型时先看这四个数
+
+1. **上下文窗口**：能放多少 token（输入 + 输出），决定历史能留多少。
+2. **最大输出**：一次最多生成多少 token，决定复杂回答会不会被 `length` 截断。
+3. **能力**：是否支持工具调用、流式、思考（thinking）；不支持的模型无法承载 Agent Loop。
+4. **成本与认证**：输入输出单价不同，认证方式可能是 API key、OAuth 或本地免密。
+
+自定义 Provider 接入时，还要确认 Base URL 是否需要 `/v1`、请求头有无特殊要求——这些细节通常藏在厂商文档里，不查会报 404。
+
 ## Models collection
 
 `Models` 是一个容器，路由请求并管理 Provider：
@@ -509,6 +529,9 @@ Agent 应用还要注意：同一次用户请求可能有多次模型调用（�
 4. `agent.state.messages = [...]` 为什么不能恢复 Session 上下文？
 5. `stopReason === "length"` 时，为什么不能继续执行工具调用？
 6. 一个请求的成本应该只统计最后一条 Assistant 消息吗？
+7. `Context` 为什么不只是 messages 数组？
+8. 接入自定义 Provider 时，哪四件事必须先确认？
+
 
 
 ### 参考答案
@@ -549,6 +572,21 @@ Session 管理器保存的是完整消息树和压缩规则；恢复上下文要
 统计时应累加本次请求涉及的所有调用，包括 `CompactionEntry.usage`。同时区分成本来源：`cost.totalFromProvider` 表示总价由 Provider 报告，否则是按目录价格估算，不能当成账单精确值。
 :::
 
+::: details 第 7 题 · 请求还需要工具与模型信息
+
+`Context` 是一次请求的完整输入：system、消息历史、工具声明、模型与生成参数。只传 messages 数组会丢掉工具定义，模型就不会返回 ToolCall；丢掉模型信息则无法路由到正确的 Provider。
+
+这也是为什么直接给 `agent.state.messages` 赋值不能恢复会话上下文——它只是内存里的数组，不是完整请求快照。
+
+:::
+
+::: details 第 8 题 · 先把协议问清楚
+
+（1）它说哪种 API（responses / messages / 其他）；（2）Base URL 是否需要 `/v1` 后缀；（3）是否真的支持工具调用和流式；（4）上下文窗口、最大输出、认证头分别是什么。
+
+这四点确认后，再写 Adapter 的请求构造与流转换；否则调试时会把协议问题误判成模型能力问题。
+
+:::
 ## 练习
 
 1. 从 `packages/ai/src/types.ts` 抄出四种消息和 `StopReason`，标注每个字段属于谁。

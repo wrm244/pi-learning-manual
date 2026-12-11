@@ -101,6 +101,21 @@ export const PI = 3.14159;
 
 并在 `main.js` 第一行写 `console.log("main loaded")`，输出会先出现 `math loaded`，再出现 `main loaded`。不是因为 `import` 那一行“调用了”模块，而是 Node 已经先完成了依赖模块的执行。
 
+### 把模块想成带标签的工具箱
+
+一个 `.js` 文件被 `import` 时，Node 会把它当成一个**独立房间**：房间里的 `const`、`let`、`function` 默认不跑到外面，除非用 `export` 给某个工具贴上“可外借”标签；别的房间想用，就用 `import` 按标签来借。
+
+| 写法 | 类比 | 在 Pi 代码里常见吗 |
+|---|---|---|
+| `export function foo(){}` + `import { foo } from "./x.js"` | 贴名字标签，借的人必须叫对名字 | 很常见，名字明确、易搜索 |
+| `export default class X` + `import X from "./x.js"` | 房间只有一个“主工具”，借的人自己起名字 | 常见于入口文件 |
+| `import * as ns from "./x.js"` | 借整个工具箱，用 `ns.foo()` 取用 | 想一次看全貌时 |
+| `import type { T } from "./x.js"` | 只借图纸，不借实物；运行时不产生导入 | 纯类型依赖时 |
+
+新手常问“为什么相对路径必须写 `./` 和扩展名”。这样记：不写 `./`，Node 会把它当 npm 包去 `node_modules` 找；不写 `.js`，ESM 不会像老 CommonJS 那样自动补扩展名。写全路径是在给 Node 精确地址，而不是让它猜。
+
+还要记住“导入是只读绑定”：借来的名字不能重新赋值，但借来的对象内容可以变（第 11 章的值与引用）。这解释了为什么修改一个模块导出的数组，其他导入方也能看到变化。
+
 ## 命名导出与默认导出
 
 命名导出：
@@ -327,6 +342,18 @@ const __dirname = dirname(__filename);
 
 Pi 的 `coding-agent` 更推荐通过 `src/config.ts` 中的辅助函数定位资源，避免直接依赖 `__dirname`，以兼容源码、npm 安装和独立二进制。
 
+### 初学者模块排错清单
+
+| 报错／现象 | 先检查什么 |
+|---|---|
+| `Cannot find module './foo'` | 路径漏了 `./` 或 `.js` 扩展名；文件名大小写是否一致 |
+| `SyntaxError: Cannot use import statement outside a module` | `package.json` 是否写了 `"type": "module"`，或文件扩展名是不是 `.mjs` |
+| `The requested module does not provide an export named 'X'` | 导出的名字拼错，或对方只提供 `default` 导出 |
+| `Cannot access 'x' before initialization` | 循环依赖：两个模块互相导入，且在顶层就读取了尚未完成的绑定 |
+| 模块里的日志只打印一次 | 这是正常行为：模块只执行一次，结果被缓存；重复 import 拿到同一个实例 |
+
+排错顺序建议：先看报错里出现的文件路径，再看导入／导出的名字，最后才怀疑执行顺序。不要一上来就改 `package.json`，那往往不是原因。
+
 ## 自测
 
 1. 命名导出和默认导出有什么区别？
@@ -335,6 +362,9 @@ Pi 的 `coding-agent` 更推荐通过 `src/config.ts` 中的辅助函数定位�
 4. 顶层 `await` 有什么风险？
 5. 循环依赖为什么可能读到未初始化值？
 6. `import type` 与普通 `import` 有什么区别？
+7. 为什么给模块导出数组后，所有导入方都能看到后续修改？
+8. `import type` 为什么不会在运行时加载模块？
+
 
 ### 参考答案
 
@@ -362,6 +392,21 @@ ESM 先建立模块图、在模块执行前创建绑定，再按依赖顺序执�
 `import type { AgentEvent } from "./types.ts"` 只用于类型标注，编译后被完全移除，不产生运行时导入，也不会进入模块图。普通 `import` 会在运行时真正加载并执行模块，因此可能触发副作用和加载顺序问题。混合写法 `import { type AgentEvent, agentLoop }` 中，`type` 修饰符只作用于那一个名字。
 :::
 
+::: details 第 7 题 · 只读绑定不是只读对象
+
+`import` 导入的是绑定（名字与存储位置的关联），不能给这个绑定重新赋值（`foo = 1` 会报错），但绑定指向的对象仍可按引用修改。所以一个模块 `export const items = []`，另一个模块执行 `items.push(1)` 后，所有导入方都看到同一个数组。
+
+想避免这种共享，可以导出函数（如 `getItems()` 返回副本）或导出不可变数据（第 11 章），让修改必须显式发生。
+
+:::
+
+::: details 第 8 题 · 类型在编译期被擦除
+
+`import type` 引入的只有类型信息，编译成 JS 时这一行会被完全删掉，因此不会真正加载那个模块，也不会触发它的顶层代码和副作用。普通 `import` 则会在运行时执行模块体。
+
+实际用途：避免仅为类型而引入重型模块或造成循环依赖；同时提醒自己——如果某个模块必须执行初始化副作用，就不能写成 `import type`。
+
+:::
 ## 练习
 
 1. 建三个文件 `app.js`、`math.js`、`config.js`，在模块体各写一条日志，先预测输出顺序再运行。

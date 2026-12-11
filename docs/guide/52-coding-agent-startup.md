@@ -48,6 +48,21 @@ packages/coding-agent/src/core/resource-loader.ts
 
 `main.ts` 是 CLI 的组合层。它把用户输入、文件系统、凭据、Session、工具、扩展和界面连接起来。
 
+### 启动像开机自检
+
+启动流程按顺序做八件事：
+
+1. 解析命令行参数（含模式）。
+2. 根据 `--mode` 与 TTY 状态确定 interactive / print / json / rpc。
+3. 读取并迁移认证配置。
+4. 选择或新建 Session，检查项目 trust。
+5. 创建运行时（runtime）并加载扩展、Skill、MCP 等资源。
+6. 收集初始输入（命令行 prompt、`@file`、stdin）。
+7. 启动对应模式的运行循环。
+8. 进入等待输入 / 处理请求状态。
+
+排查启动问题时按这个顺序问“卡在第几步”，比到处翻日志快得多。
+
 ## 先解析参数
 
 启动第一步是解析命令行参数，例如：
@@ -313,6 +328,17 @@ RPC 模式会：
 
 `prompt` 的 response 只表示命令被接受、排队或处理，不表示模型已经回答完。客户端必须继续读事件。
 
+### 四种模式一眼分清
+
+| 模式 | stdout 用途 | stdin 用途 | 典型场景 |
+|---|---|---|---|
+| interactive | 给人看的 TUI | 人的键盘 | 日常开发 |
+| print | 最终结果文本 | 可管道输入 | 脚本、CI |
+| json | JSON 结果（一行一个对象） | 普通文本 | 程序读取结果 |
+| rpc | **纯 JSON-RPC 协议帧** | **协议输入** | 编辑器 / GUI 集成 |
+
+RPC 模式下 stdout 是协议通道，任何调试 `console.log` 都会污染帧，导致客户端解析失败；日志必须走 stderr。
+
 ## 启动失败的排查顺序
 
 启动失败时按层排查：
@@ -364,6 +390,9 @@ flowchart TD
 4. `createAgentSessionRuntime()` 和 `createAgentSession()` 的职责差别是什么？
 5. JSON 模式为什么先写 Session header？
 6. RPC 的 prompt response 为什么不能当作完成通知？
+7. 启动时的 `@file` 参数做了什么？
+8. 为什么非 TTY 环境默认进入 print 模式？
+
 
 ### 参考答案
 
@@ -403,6 +432,21 @@ RPC 的 prompt response 只表示命令被接受、排队或开始处理，不�
 客户端必须继续读事件，并以 `agent_settled` 作为“不会自动继续”的信号；在 response 到达时就结束等待，会在重试或压缩发生前误报完成。
 :::
 
+::: details 第 7 题 · 把文件变成prompt的一部分
+
+`@file` 会让启动器读取指定文件内容，作为初始输入的一部分交给 Agent，而不是让模型自己去读文件。
+
+好处是用户能明确指定上下文来源；注意敏感文件不要随手 @ 进去，因为内容会进入请求历史并被保存。
+
+:::
+
+::: details 第 8 题 · 没有人能看交互界面
+
+当 stdin/stdout 不是 TTY（被管道或重定向）时，交互式 TUI 没有人能操作，也无法通过键盘确认。print 模式只输出最终结果，最适合脚本与 CI。
+
+这也是为什么在管道里传 prompt 不会自动进入 interactive；想强制交互需显式指定模式并在真实终端运行。
+
+:::
 ## 练习
 
 1. 用 `pi --print`、`--mode json` 和 `--mode rpc` 各启动一次，记录 stdout 与 stderr 的用途。

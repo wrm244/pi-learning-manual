@@ -34,6 +34,16 @@ description: "把“模型接口”提升为“有状态 Agent”：`Agent` 保�
 | `waitForIdle()` | 等待当前 Agent 工作稳定的方法 |
 | `agent_end` | 低层 run 结束，不包含上层重试与压缩 |
 
+### core 与 Session 的分工像发动机与整车
+
+| 层 | 类比 | 负责 |
+|---|---|---|
+| `pi-agent-core` | 发动机 | 一次 run 的消息流、工具执行、队列、事件 |
+| `pi-agent`（AgentSession） | 整车 | 自动重试、Compaction、settled、持久化 |
+| `coding-agent` | 装好的车 + 仪表盘 | TUI、RPC、CLI 启动、用户交互 |
+
+读源码时先认准是哪一层：看到 `agent_end` 通常是 core 的低层事件；看到 `agent_settled` 则是 Session 层的高层信号。
+
 ## pi-agent-core 的定位
 
 `@earendil-works/pi-agent-core` 提供：
@@ -330,6 +340,18 @@ all             一次取一批
 
 `peekQueuedMessages()` 可以查看但不消费。`reset()` 会清理状态和队列，使用前要确认是否还需要取消正在进行的操作。
 
+### Agent 状态快照速查
+
+| 状态 | 是什么 | 用途 |
+|---|---|---|
+| `messages` | AgentMessage 数组 | 当前会话的可观察历史 |
+| `tools` | 已注册工具 | 决定模型能申请哪些动作 |
+| `model` / `thinkingLevel` | 当前模型与思考档位 | 请求路由与生成参数 |
+| `isStreaming` | 是否正在流式生成 | UI 状态 |
+| `streamingMessage` | 共享的进行中消息 | 增量渲染，不能当最终历史 |
+
+这些状态由 Agent 自己维护；外部代码通过事件和公开方法观察与修改，不要直接改写内部数组。
+
 ## 取消与空闲
 
 `abort()`：
@@ -387,6 +409,9 @@ flowchart TD
 4. 什么情况下批次会强制顺序执行？
 5. 为什么 `terminate: true` 必须整个批次一致？
 6. `waitForIdle()` 和 `abort()` 分别做什么？
+7. AgentMessage 与 LLM Message 为什么要分开？
+8. `streamingMessage` 为什么是共享的可变对象？
+
 
 
 ### 参考答案
@@ -430,6 +455,21 @@ flowchart TD
 `waitForIdle()` 不取消任何工作，只等到 Agent 不再流式、队列和事件处理都结束，更适合测试和有序关闭。收到 SIGINT 的常见顺序是：先 `abort()`，再 `waitForIdle()`，最后释放资源；只 abort 就退出可能丢失尚未写完的 Session 或临时文件。
 :::
 
+::: details 第 7 题 · 内部事件比外部协议更丰富
+
+LLM Message 是发给 Provider 的协议格式，只有 system/user/assistant/toolResult。AgentMessage 还要承载自定义事件、上下文编辑、压缩标记等 Session 层信息。
+
+两层之间靠 `transformContext` 和 `convertToLlm` 转换。分开的好处是：新增内部能力不必改 Provider 协议，换 Provider 也不必改 Session 存储。
+
+:::
+
+::: details 第 8 题 · 流式对象要被多处实时更新
+
+事件流不断把 delta 累加到同一个 `streamingMessage` 上，UI 读它、事件监听器也读它。如果每次 delta 都复制一份，订阅者拿到的会是旧对象，界面看不到变化。
+
+代价是这个对象在 `message_end` 前并不稳定：不能写进 Session、不能当最终快照。稳定下来的是转换后的最终 `AssistantMessage`。
+
+:::
 ## 练习
 
 1. 列出 `Agent` 实例保存的状态，区分消息、工具、队列和订阅者。

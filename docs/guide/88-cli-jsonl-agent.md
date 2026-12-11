@@ -33,6 +33,12 @@ RPC 和 SSE 听起来复杂，本质都可以先落到 JSONL：stdin 输入命�
 | cancel | 请求停止当前 run |
 | shutdown | 关闭进程 |
 
+### JSONL 像对讲机协议
+
+stdin 每行一个命令：`prompt`、`cancel`、`shutdown`；stdout 每行一个协议帧：response 或 event；stderr 只放诊断日志。
+
+response 的 `ok: true` 只表示命令被接受，`status: queued` 意味着工作还没开始；真正的完成信号是事件流里的 `agent_settled`。
+
 ## 协议设计
 
 先定义三条命令：
@@ -71,6 +77,12 @@ sequenceDiagram
     Agent-->>CLI: agent_settled
     CLI-->>Client: 事件帧
 ```
+
+### 取消要先置标志，再等检查点
+
+`cancel` 把标志置为 true，循环下一次检查时停止；在此之前可能有已排队的 delta、正在执行的工具或清理工作。示例用 `await` 串行执行 run，让归属判断更简单。
+
+每个事件带 `runId` 才能归属到具体运行；`sequence` 递增让客户端发现丢帧。严格实现要在清理完成后再发终态，否则只等 `settled` 的客户端会挂起。
 
 ## 文件结构
 
@@ -288,6 +300,9 @@ printf '%s\n' \
 4. cancel 后为什么不应立刻显示 settled？
 5. sequence 能解决什么问题？
 
+6. 为什么 stderr 与 stdout 必须分开？
+7. 为什么示例串行执行 run，反而更容易讲清归属？
+
 
 ### 参考答案
 
@@ -320,6 +335,24 @@ stdout 是 protocol stream，客户端按行读取并逐条 `JSON.parse`。普�
 
 它解决的是传输层的不确定性：管道、SSE 或代理都可能造成重复、乱序或中断。没有序号，客户端只能相信到达顺序，无法区分“真的只有这些事件”和“少收到了几条”。
 :::
+
+
+::: details 第 6 题 · 两条流的消费者不同
+
+stdout 是机器解析的协议字节流，客户端按行 JSON.parse；stderr 给人看日志。混入一行 `console.log` 就会让协议帧错位。
+
+把输出拆成 `writeProtocol()` 与 `writeLog()`，是 RPC 纪律的最小实现。
+
+:::
+
+::: details 第 7 题 · 少一个维度就少一类 bug
+
+并行 run 时事件交错，必须靠 `runId` 严格归属；串行执行时一次只有一个活跃 run，可以先专注掌握 response/event 分离与取消语义。
+
+理解后再放开并发，才不会被归属问题掩盖协议错误。
+
+:::
+
 ## 下一章
 
 第 89 章把这个 CLI Agent 改造成 HTTP + SSE 服务，加入状态查询、取消接口和断线重连。

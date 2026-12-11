@@ -18,6 +18,12 @@ description: "第 57 章解释了扩展系统有哪些能力，本章把重点�
 
 本章示例只读取本地文本，不访问网络，也不要求模型凭证。真正让模型调用工具时，可以用你已有的 Provider；没有凭证时，先验证扩展是否能加载、命令是否能执行。
 
+### 三个对象像剧组，不像同一份简历
+
+扩展 factory 在加载时执行，只负责注册工具、命令和事件处理函数；`session_start` 在 Session 创建、恢复、fork、reload 时触发，建立与会话绑定的资源；`session_shutdown` 在退出、reload、切换 Session 时成对释放。
+
+factory 可能在“从未真正启动 Session”的调用里运行。定时器、socket、watcher、子进程放进 factory，就会泄漏在没有 Session 的进程中。
+
 ## 先分清三个对象
 
 写扩展前先分清三个对象，否则很容易把初始化、生命周期和状态放错位置。
@@ -107,6 +113,12 @@ pi -e ./path/to/extension.ts     临时加载
 ```
 
 项目扩展只有在 project trust 后才加载。project trust 决定“是否读取项目设置和扩展”，不是安全沙箱。扩展仍然运行在 Pi 进程内，拥有 Pi 进程的操作系统权限。
+
+### 事件顺序决定检查时机
+
+`tool_call` 在 `execute()` 之前，可以 `{ block: true, reason }` 拦下调用或改写 `event.input`；`tool_result` 在执行之后，可替换 `content`、`details`、`isError`。权限检查必须在前者，后者挡不住已经发生的副作用。
+
+被拦下的调用不会触发 `tool_result`，但仍会触发 `tool_execution_end`；`execute()` 抛错会变成 `isError: true` 的 toolResult，不会让进程崩溃。非交互模式没有 UI 可确认时，应默认 fail-closed。
 
 ## 生命周期事件
 
@@ -393,6 +405,9 @@ pi.sendUserMessage("Please summarize the latest build output.", {
 5. 非交互模式为什么必须 fail-closed？
 6. project trust 能替代沙箱吗？
 
+7. 为什么 `session_start` 不是“整个进程只执行一次”？
+8. 为什么 `pi.appendEntry()` 适合保存扩展状态？
+
 ### 参考答案
 
 ::: details 第 1 题 · 长期资源的生命周期
@@ -430,6 +445,24 @@ fail-closed 就是命中危险模式后直接返回 `{ block: true, reason: "Dan
 
 真正的隔离需要容器、低权限账户、只读文件系统、受限网络或远程执行环境。同理，正则 gate 只是“确认层”，不是“沙箱层”，两者不能互相替代。
 :::
+
+
+::: details 第 7 题 · reload / new / resume / fork 都会再触发
+
+Session 生命周期与进程生命周期不是一回事：一次进程里可能切换多个 Session，reload 也会走一遍 shutdown → start。
+
+所以初始化必须可重复执行，资源必须成对释放；不能在模块顶层用“已经初始化过”的一次性标志跳过。
+
+:::
+
+::: details 第 8 题 · custom entry 可恢复且不污染上下文
+
+`pi.appendEntry(type, data)` 写入当前分支的 `custom` entry，带 `customType`，恢复时可用 `ctx.sessionManager.getBranch()` 从后往前找最后一条同类型记录。
+
+它不进入模型上下文，适合 UI 状态、审计和扩展内部数据；但不要塞大对象——Session JSONL 是对话日志，不是对象存储。
+
+:::
+
 
 ## 下一章
 

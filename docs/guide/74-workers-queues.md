@@ -504,6 +504,46 @@ flowchart TB
 5. 设计一个幂等的 `createRun` 请求，说明 `requestId` 应保存在哪里。
 6. 说明为什么“Worker 读不到主线程变量”不等于“Worker 不能读文件”。
 
+### 三种并发像三条不同的路
+
+| 方式 | 瓶颈 | 适合 | 不代表 |
+|---|---|---|---|
+| async I/O | 等网络、磁盘 | HTTP、文件、数据库 | 多核并行计算 |
+| `worker_threads` | CPU 计算 | 压缩、解析、图像处理 | 安全沙箱 |
+| `child_process` | 崩溃隔离、外部程序 | git、shell、独立服务 | 免费轻量 |
+
+Worker 与主线程同进程不同线程，伪造崩溃隔离是危险误解；需要强隔离时要独立进程或容器。
+
+### Worker 之间靠消息，不靠共享内存
+
+`postMessage()` 使用 structured clone：能传对象、`Map`、`Set`、`ArrayBuffer`、Error，但传不了函数。请求要带 `id`，主线程维护 pending Map；Worker 失败或退出时必须 reject 所有 pending，否则调用方永远挂着。
+
+`AbortSignal` 不能直接穿线程，要发取消消息让 Worker 协作式停止；强制 `terminate()` 是兜底。共享内存（`SharedArrayBuffer`）只有在确实需要且能处理竞态时才用。
+
+## 自测
+
+6. 为什么 Worker 失败时要清空 pending 的 Promise？
+
+7. 为什么不能把 `AbortSignal` 直接 `postMessage` 给 Worker？
+
+### 参考答案
+
+::: details 第 6 题 · 调用方还在等一个不会来的结果
+
+请求发出后主线程的 Promise 挂在 pending Map 上。Worker 异常退出时若只打印日志，Promise 既不 resolve 也不 reject，上层请求会永远卡住。
+
+正确做法是在 `error`/`exit` 事件里 reject 全部 pending，并让任务队列把名额释放给下一个任务。
+
+:::
+
+::: details 第 7 题 · Signal 不是可结构化克隆的值
+
+`AbortSignal` 带着事件监听与内部状态，structured clone 无法传递它；即使传过去也不是同一个 abort 源。
+
+应发一条 `{ type: "cancel", id }` 消息，Worker 自己检查标志位并停止；必要时主线程 `terminate()` 强制结束。
+
+:::
+
 ## 常见误解
 
 - **“Worker 是子进程。”** 不是。Worker 在同一进程内，拥有独立 JavaScript 线程。

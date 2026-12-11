@@ -27,6 +27,19 @@ description: "读懂 Pi 根目录和每个包里的 `package.json`，理解 npm 
 | `exports` | 包公开给外部导入的子路径映射 |
 | 锁文件 | 记录实际安装版本和依赖关系的文件 |
 
+### 把 monorepo 想成一个院区
+
+根 `package.json` 是**院办**，决定有哪些科室、统一采购哪些物资；每个 workspace 包是**科室**，有自己的职责和入口；根 `node_modules` 是**院内快递站**，把科室按包名互相连起来，也存放外部采购的依赖；锁文件是**采购台账**，记下每个物资的确切版本。
+
+| 字段 / 文件 | 类比 | 新手常犯的错 |
+|---|---|---|
+| `private: true` | 院办不对外营业 | 误以为发布根包能发布所有子包 |
+| `workspaces` | 科室名单 | 建了子目录却忘了登记 |
+| `exports` | 科室对外窗口 | 从别的科室 `src/` 直接翻抽屉 |
+| `package-lock.json` | 采购台账 | 手改版本或只提交 `node_modules` |
+
+记住一句话：workspace 让“本地包”和“npm 上的包”用同一种方式被导入——都靠包名，不靠相对路径。
+
 ## 为什么需要包管理
 
 一个 Node 项目通常不只有自己写的 `.js` 或 `.ts` 文件。它还会使用别人发布的库，例如：
@@ -245,6 +258,18 @@ npm install --package-lock-only --ignore-scripts
 
 这会更新锁文件，但不执行安装脚本。
 
+### 三类依赖怎么分
+
+| 依赖类型 | 放什么东西 | 谁负责提供 |
+|---|---|---|
+| `dependencies` | 运行时真正要用的库 | 安装你这个包的人 |
+| `devDependencies` | 构建、测试、类型检查工具 | 只在你这个仓库开发的人 |
+| `peerDependencies` | 插件需要宿主提供的库 | 使用插件的宿主应用 |
+
+判断口诀：**删掉它，发布后的包还能跑吗？** 能跑放 dev，不能跑放 dependencies；如果你写的是插件且宿主已经有这个库，放 peer。
+
+常见错误速查：在子目录直接 `npm install` 可能生成独立的锁文件；把本地路径写成 `file:../x` 会绕过包边界；用 devDependency 放生产代码，安装方会直接报模块找不到。
+
 ## 常见错误
 
 ### 在子目录直接 npm install
@@ -290,6 +315,9 @@ npm run build --workspace=@earendil-works/pi-agent-core
 3. `dependencies` 与 `devDependencies` 的边界是什么？
 4. 为什么不能从另一个包的 `src/` 直接相对导入？
 5. 锁文件为什么不能手工改？
+6. workspace 包之间为什么用包名互相导入，而不用 `../../other/src`？
+7. `npm install` 与 `npm ci` 有什么区别？
+
 
 ### 参考答案
 
@@ -323,6 +351,21 @@ Pi 要求内部 workspace 依赖写成 `"1.9.1"` 而不是 `"^1.9.1"`，是为�
 修改依赖应通过命令重算：`npm install`，或只更新锁文件的 `npm install --package-lock-only --ignore-scripts`。
 :::
 
+::: details 第 6 题 · 包名是稳定边界
+
+相对路径把对方的内部目录结构写死在你代码里：一旦对方调整 `src/` 布局、改构建产物位置，你的导入立刻断掉。包名配合 `exports` 则把“允许使用什么”与“内部怎么组织”分开，内部重构不影响调用方。
+
+这也是 workspace 的核心价值：发布到 npm 后用同样的包名导入，本地开发和线上运行行为一致。
+
+:::
+
+::: details 第 7 题 · 增量安装 vs 按台账重装
+
+`npm install` 按 `package.json` 的范围解析并尽量复用现有 `node_modules`，可能更新锁文件；适合开发中新增依赖。`npm ci` 要求锁文件与 `package.json` 一致，先删掉整个 `node_modules` 再严格按锁文件安装。
+
+CI 和发布前用 `npm ci`，保证“今天装的”和“上次通过的”完全一致；本地加依赖用 `npm install`。
+
+:::
 ## 练习
 
 1. 画出根 `package.json`、`packages/agent/package.json` 和 `node_modules` 之间的三层关系。

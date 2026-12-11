@@ -26,6 +26,18 @@ description: "理解 `Buffer`、UTF-8 编码、字节和字符串的区别，学
 | 视图 | 不复制底层内存，只改变读取范围或角度 |
 | 内存池 | Node 为小 Buffer 分配预留的内部内存区域 |
 
+### 把字符串想成菜单，Buffer 想成食材重量
+
+`"你好"` 在菜单上写的是 **2 个字符**，但厨房真正要用的是 **6 个字节**（UTF-8 下每个汉字 3 字节）；emoji 看起来 1 个符号，`length` 却是 2（代理对），占 4 字节。
+
+| 值 | `str.length` | `Buffer.byteLength(str)` |
+|---|---|---|
+| `"hello"` | 5 | 5 |
+| `"你好"` | 2 | 6 |
+| `"😀"` | 2 | 4 |
+
+所以网络传输、文件大小、HTTP `Content-Length` 都以**字节**计。用 `str.length` 去设置长度或切块，是中文和 emoji 场景最经典的 bug 来源。
+
 ## 字符串与字节
 
 JavaScript 字符串由文本单元组成；文件、网络和进程管道传输的是字节。
@@ -220,6 +232,12 @@ const text = decoder.decode(bytes, { stream: true });
 
 最后一条很重要。图片和可执行文件不是“解码失败”，而是根本不应该按文本理解。Agent 读取图片时通常转成 base64 或直接传字节，不会把它塞进 UTF-8 字符串。
 
+### 内存安全三条
+
+1. **`alloc` 清零，`allocUnsafe` 不清零**：后者更快，但新 Buffer 里可能有上次内存残留的敏感数据；除非马上写满并确认不外泄，否则用 `alloc`。
+2. **`subarray` 共享内存**：它只是同一块内存的一个窗口，改动子视图会影响母 Buffer；母 Buffer 被小片段引用时，整块内存都无法回收。
+3. **长期保存要复制**：`Buffer.from(sub)` 会拷贝出独立副本；把网络 chunk 的片段存进数组前先复制，避免后续复用缓冲池时数据被覆盖。
+
 ## 自测
 
 1. 字符串长度与 UTF-8 字节长度一定相同吗？
@@ -227,6 +245,9 @@ const text = decoder.decode(bytes, { stream: true });
 3. `subarray` 创建的 Buffer 会共享内存吗？
 4. 为什么按任意字节块直接 `toString("utf8")` 可能出错？
 5. 任意二进制数据如何安全放进 JSON？
+6. `Buffer.from`、`Buffer.alloc`、`Buffer.allocUnsafe` 分别适合什么场景？
+7. 为什么 `subarray` 的片段长期保存前要拷贝一份？
+
 
 ### 参考答案
 
@@ -260,6 +281,21 @@ const text = decoder.decode(bytes, { stream: true });
 `JSON.stringify(buffer)` 得到的 `{"type":"Buffer","data":[...]}` 只是 Node 的 `Buffer.toJSON()` 表示，不是通用协议，别的语言不会自动还原。Pi 的图片内容因此使用明确的 base64 字段加 MIME 类型，而不是把 Buffer 直接塞进 JSON。
 :::
 
+::: details 第 6 题 · 三种创建方式的分工
+
+`Buffer.from(data)` 从字符串、数组或已有 Buffer 创建，内容来自你给的数据（多数情况会复制）；`Buffer.alloc(n)` 创建 n 字节且全部清零，适合先建空容器再写入；`Buffer.allocUnsafe(n)` 不初始化，速度最快，但必须自己写满每一个字节。
+
+默认选 `from` / `alloc`；只有在性能剖析证明确实是瓶颈，且能保证写满全部字节时才用 `allocUnsafe`。
+
+:::
+
+::: details 第 7 题 · 共享内存的两个风险
+
+一是数据风险：Node 的网络读取常复用内部缓冲池，你以为保存下来的片段可能在下一次读取时被改写。二是内存风险：只要保留一个 1 字节的 `subarray`，背后整块（可能 64KB）Buffer 都不能被 GC 回收。
+
+`Buffer.from(slice)` 复制出独立的小块，两个问题一起解决。
+
+:::
 ## 练习
 
 1. 把 `"你好"`、emoji 和普通英文分别编码为 Buffer，比较字符串长度与字节长度。

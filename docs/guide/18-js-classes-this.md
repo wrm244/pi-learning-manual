@@ -26,6 +26,20 @@ description: "理解 `class` 字段、构造函数、方法、私有字段、继
 | 原型 | 多个实例共享方法查找的来源 |
 | 绑定 | 决定 `this` 指向哪个对象 |
 
+### 把类想成说明书与产品
+
+`class Session { ... }` 是一张**产品说明书**，不是产品本身。`new Session()` 才按说明书造出一台机器（实例）。
+
+| 概念 | 生活类比 | 在代码里 |
+|---|---|---|
+| 类 | 产品说明书 | `class Session {}` |
+| 实例 | 按说明书造出的那一台 | `const s = new Session()` |
+| 字段 | 这台机器自己的零件 | `s.messages`，每个实例各一份 |
+| 方法 | 说明书上的操作步骤，所有机器共用 | `s.append()`，存在原型上 |
+| 静态成员 | 印在说明书封面上的信息，不属于某台机器 | `Session.DEFAULT_MAX` |
+
+所以两个实例各有自己的 `messages`，却调用同一个 `append` 函数。`new` 做的四件事正文已经列出——初学阶段只要记住“它造了个新对象，并让这个对象能找到方法”就够用了。
+
 ## 最小类
 
 ```js
@@ -343,6 +357,15 @@ arrow();
 
 用 `node --input-type=module` 运行，观察两种绑定方式的差异。
 
+### this 的四条口诀
+
+1. **普通调用看左边**：`obj.method()` 里 `this` 是 `obj`；把 `method` 取出来单独调用，左边没了，`this` 就丢了。
+2. **箭头函数借外层**：箭头函数没有自己的 `this`，它借用定义时所在作用域的 `this`，适合做回调。
+3. **`.bind()` 钉死**：`const fn = obj.method.bind(obj)` 生成一个永远指向 `obj` 的版本。
+4. **类字段箭头最省心**：`append = (msg) => { this.messages.push(msg) }`，每个实例都有一份函数，天然绑定实例。
+
+事件订阅最容易踩第 1 条：`session.subscribe(session.handleEvent)` 传进去的是“裸方法”，调用时左边是事件系统而不是 session。改成 `session.subscribe(e => session.handleEvent(e))` 或 `.bind(session)` 即可。
+
 ## 自测
 
 1. `new` 调用时构造函数中的 `this` 指向什么？
@@ -350,6 +373,9 @@ arrow();
 3. 私有字段 `#items` 与普通字段有什么区别？
 4. 继承和组合各自适合什么关系？
 5. 为什么长期运行的 Session 必须有明确的 `dispose()` 或关闭流程？
+6. 为什么把实例方法作为回调传给 `subscribe` 会丢失 `this`？
+7. 私有字段 `#items` 为什么不能从外部访问？
+
 
 ### 参考答案
 
@@ -383,6 +409,21 @@ arrow();
 `dispose()` 负责解绑事件、终止后台工作、释放扩展上下文。调用方用 `try/finally` 保证执行，和创建时的 `createAgentSession()` 配对。
 :::
 
+::: details 第 6 题 · 传出去的是裸方法
+
+`session.subscribe(session.handleEvent)` 只把函数本身交给事件系统，不带着 `session` 这个“调用者”。事件系统以后调用它时写成 `fn(event)`，左边没有对象，`this` 就变成 `undefined`（模块严格模式下）。
+
+三种修复：箭头函数包装 `e => session.handleEvent(e)`、`.bind(session)`、或把方法定义成类字段箭头函数。哪种都行，关键是让调用发生时 `this` 仍指向实例。
+
+:::
+
+::: details 第 7 题 · 私有字段是语言级封装
+
+`#items` 是真正私有的：它不是约定（如 `_items`），而是语法规则——类外部访问 `obj.#items` 直接 SyntaxError/TypeError，连 `Object.keys()` 和 `JSON.stringify()` 都看不到它。
+
+这带来两个好处：外部代码无法绕过你的不变量（例如必须经 `append()` 才能改列表）；子类也不会意外覆盖同名字段。代价是调试器里查看稍麻烦，以及不能用字符串动态访问。
+
+:::
 ## 练习
 
 1. 创建一个 `Session` 类，包含 `messages`、`leafId` 和 `append()`，再创建两个实例确认字段互不影响。

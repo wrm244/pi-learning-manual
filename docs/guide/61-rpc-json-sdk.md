@@ -57,6 +57,17 @@ flowchart TD
     Print --> S2
 ```
 
+### 四种接口像四种点餐方式
+
+| 接口 | 宿主关系 | 数据流 | 适合 |
+|---|---|---|---|
+| SDK | 同进程 TypeScript 调用 | 直接函数调用与事件订阅 | 嵌入自己的 Node 程序 |
+| RPC | 长期运行的子进程 | stdin/stdout 双向 JSONL | 编辑器、GUI 等长期宿主 |
+| JSON | 子进程 | 单向事件流输出 | 只需要收集结果的脚本 |
+| print | 子进程，一次性 | 最终文本写到 stdout | CI、管道、简单脚本 |
+
+控制力从左到右递减，隔离性递增。SDK 能直接改 Agent 状态；RPC 只能按协议发消息；print 只能拿到最终结果。
+
 ## 模式选择
 
 Pi CLI 的模式由参数和终端状态决定：
@@ -242,6 +253,16 @@ print 适合 shell 管道和批处理。它不提供交互控制，不适合需�
 
 不要在 stderr 上寻找 JSON；也不要把 stdout 上的错误文本当成协议。
 
+### 三个结束信号不要混为一谈
+
+| 信号 | 含义 | 客户端动作 |
+|---|---|---|
+| `message_end` | 一条消息写完 | 可以渲染这一条，但工作未结束 |
+| `agent_end` | 本轮 run 退出 | 仍可能有重试、压缩、下一轮 |
+| `agent_settled` | 自动后续全部结束 | 此时才恢复输入/关闭连接 |
+
+如果 prompt 响应里 `disposition: "handled"`，说明这条输入已被处理或拒绝，不应再等一个 run 结束信号。背压靠背压窗口控制，取消则通过协议消息或关闭 stdin 表达；SIGTERM 是最后手段，可能丢掉尚未落盘的收尾工作。
+
 ## 背压与取消
 
 RPC 是长连接。客户端写入命令时要遵守 stdin 背压，读取 stdout 时要持续消费。用户取消时，应发送适当的 abort 命令或关闭进程，并区分“取消当前 run”和“销毁整个 Session”。
@@ -263,6 +284,9 @@ RPC 是长连接。客户端写入命令时要遵守 stdin 背压，读取 stdou
 3. 为什么 prompt response 的 `disposition: "handled"` 不应该继续等待 run？
 4. 关闭 stdin 与发送 SIGTERM 分别触发什么行为？
 5. 解释 `message_end`、`agent_end`、`agent_settled` 三个信号的区别。
+
+6. 为什么 `disposition: "handled"` 之后不应继续等待 run？
+7. RPC 模式下 stdout 多打印一行调试日志会怎样？
 
 ### 参考答案
 
@@ -312,6 +336,24 @@ for await (const line of splitByLF(child.stdout)) {
 
 `agent_settled` 表示“不会自动继续当前工作”，是真正的空闲信号。前端要等到它才恢复输入，否则会在重试开始前错误地显示“已完成”。
 :::
+
+
+::: details 第 6 题 · handled 表示不会再启动这一轮
+
+`handled` 意味着输入已经被现有 run 接管，或被立即处理完毕。客户端若继续等待 `agent_settled`，可能永远等不到属于这条输入的结束信号。
+
+相反，`queued` 表示输入已排队，客户端才需要等待后续事件。区分二者是写出不卡死客户端的第一步。
+
+:::
+
+::: details 第 7 题 · stdout 是协议通道
+
+RPC 的 stdout 承载 JSONL 协议帧。任何额外文本都会破坏帧边界，让客户端解析失败；调试信息必须写到 stderr。
+
+这也是 print/json 与 rpc 模式的一个关键差异：前者 stdout 是给人或脚本看的结果，后者 stdout 是机器协议。
+
+:::
+
 
 ## 下一章
 

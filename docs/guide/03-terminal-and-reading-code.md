@@ -77,6 +77,23 @@ node --version
 Shell 自己不是 JavaScript。它不懂 `const`，也不执行你的 `.mjs`。它只负责启动 `node`，然后把 Node 的输出显示出来。
 
 ## 一条命令的五个部分
+### 用“点菜”理解 Shell 做了什么
+
+把终端想象成餐厅：你（用户）在点菜单上写一行字，Shell 是服务员，厨房里的厨师是程序。服务员不炒菜，他只负责把你的话拆清楚、送到正确的窗口、把菜端回来，并记下这单成没成功。
+
+对应到 `node --version` 这行命令：
+
+| 餐厅里的角色 | 终端里的东西 | 你可以怎么验证 |
+|---|---|---|
+| 点菜单上的一句话 | 你输入的整行命令 | 按回车前慢一点，看清每个词 |
+| 服务员拆菜名和备注 | Shell 按空格/引号拆成参数 | `node -e 'console.log(process.argv)'` 看程序实际收到什么 |
+| 找到做这道菜的窗口 | 通过 `PATH` 找到 `node` 可执行文件 | `which node`、`echo "$PATH"` |
+| 厨房拿到的小票 | `argv`、`env`、`cwd` 传给新进程 | 脚本里 `console.log(process.argv, process.cwd())` |
+| 端出来的菜 | stdout 正常输出、stderr 诊断信息 | `> out.txt` 只接走 stdout |
+| 这单成功还是失败 | 退出码，`0` 成功、非 `0` 失败 | `echo $?` |
+
+记住一句：Shell 只负责“启动和转交”，真正执行 JavaScript 的是 Node 进程。所以 `command not found` 是服务员的错（找不到程序），`ENOENT` 是厨房的错（路径上没那个文件），`TypeError` 才是菜谱（你的代码）写错了。分不清这三层，排错就会变成乱试。
+
 
 看一条更完整的命令：
 
@@ -396,6 +413,28 @@ setTimeout(() => {
 
 如果你能解释这三个问题，已经具备继续读 Node 章节的基础。
 
+## 排错速查：看到报错先做这四步
+
+初学阶段最常见的卡点不是语法，而是环境。遇到任何异常输出，按固定顺序检查，不要凭感觉改代码：
+
+| 现象 | 先检查什么 | 常用命令 |
+|---|---|---|
+| `command not found: node` | Node 是否安装、是否在 `PATH` 里 | `which node`、`node -v`、`echo "$PATH"` |
+| `ENOENT: no such file or directory` | `pwd` 在哪、文件是否真存在、相对路径相对于谁 | `pwd`、`ls -l <路径>` |
+| `EACCES: permission denied` | 文件权限、是否误用系统目录 | `ls -l`、`id` |
+| 脚本没有任何输出 | 是否被重定向、是否提前 `process.exit()` | `echo $?`、去掉 `> out.txt` 重试 |
+| JSON 解析失败 | 是否有调试文本混进 stdout | 把 `console.log` 改成 `console.error` 再看 |
+| 输出顺序和预期不同 | 是否把异步回调当同步执行 | 回看第 10 章微任务与定时器 |
+
+四步固定动作：
+
+1. **抄下报错原文**，包括第一行错误类型和第一个项目内帧，不要只记“报错了”。
+2. **确认自己在哪里**：看 `pwd`，以及脚本里 `process.cwd()` 打印出来是什么。
+3. **最小化复现**：用一个只含可疑那行的临时文件，看问题是否还在。
+4. **一次只改一件事**：改完立刻重跑，确认是这件事解决了问题，而不是碰巧。
+
+这样排查的价值不只是修好眼前一个错，而是让你积累“现象 → 原因”的对应表。积累够了，读源码时看到同类报错就能直接定位。
+
 ## 常见误区
 
 - 把“终端里能运行”误解成“代码本身没有问题”。不同 `cwd`、环境变量和 Node 版本都可能改变结果。
@@ -416,6 +455,8 @@ setTimeout(() => {
 7. 读调用栈时，为什么先看第一个项目内帧？
 8. 用 `rg` 找函数定义和找调用点，搜索词有什么不同？
 
+9. 看到 `command not found: node` 和 `ENOENT: ... './config.json'`，分别应该先检查什么？
+10. 为什么调试文本要写 stderr，而不是 stdout？
 ### 参考答案
 
 ::: details 第 1 题 · Shell、Node 进程与引擎分工
@@ -466,6 +507,22 @@ Agent 的 RPC 模式尤其依赖这条原则：协议数据走 stdout，诊断�
 找定义时把声明形式也写进搜索词，例如 `rg -n -C 5 "export function buildSessionContext"`，`-C 5` 显示前后各 5 行上下文；也可以搜 `function 名字` 或 `class 名字`。
 
 找调用点时只搜符号名本身，例如 `rg -n "agent_settled" packages/coding-agent/src`，因为调用处通常写作 `名字(...)` 或作为字段传递，不会再出现 `export function`。行号会随源码变化，记符号名而不是行号，并先用路径缩小范围。
+:::
+
+::: details 第 9 题 · 两种“找不到”属于不同层
+
+`command not found` 是 Shell 层：Shell 在 `PATH` 里找不到名叫 node 的可执行程序，JavaScript 代码根本还没运行。先查 `which node`、`node -v`、`echo "$PATH"`，修复安装或版本管理器配置。
+
+`ENOENT` 是进程层：程序已经启动，但按给出的路径找不到文件。先查 `pwd`、目标文件是否真在、`./config.json` 里的 `./` 相对于当前工作目录还是脚本目录。前者改环境，后者改路径写法，不能混为一谈。
+
+:::
+
+::: details 第 10 题 · 调试文本为何走 stderr
+
+管道和重定向默认只接管 stdout：`node app.mjs > out.txt` 只把 stdout 写进文件，stderr 仍显示在终端。把诊断信息放 stderr，机器读 stdout 时就不会把日志当成数据。
+
+Pi 的 RPC 模式直接依赖这条约定：协议数据走 stdout，一行一条 JSONL；调试信息走 stderr。若把 `console.log("debug")` 写进 stdout，客户端解析 JSON 会立刻失败，而且报错看起来像“协议坏了”，很难想到是某句调试输出造成的。
+
 :::
 
 ## 下一章

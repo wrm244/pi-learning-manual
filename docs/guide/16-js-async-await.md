@@ -53,6 +53,19 @@ async function fail() {
 fail().catch(console.error);
 ```
 
+### 用点菜理解 async/await
+
+`async function` 像餐厅接单：你点完菜立刻拿到**取餐号**（Promise），厨师（底层 I/O 与事件循环）在后台做菜。`await` 像站在取餐口等叫号——你（这个函数）暂停在这里，但厨房没停，其他顾客照常点餐（Node 没被阻塞）。
+
+```js
+async function order() {
+  const dish = await cook(); // 暂停在取餐口，不是关闭厨房
+  return dish;               // 返回值变成“取餐号里的菜”
+}
+```
+
+三条要一起记：**1)** `async` 函数无论 `return` 什么，调用者拿到的都是 Promise；**2)** `await` 只暂停当前 async 函数，不暂停整个进程；**3)** `await` 后面的代码被安排到微任务里恢复（第 6 章），所以它不会插进当前同步代码的下一行之间。
+
 ## `await` 做了什么
 
 `await promise` 会：
@@ -369,6 +382,17 @@ console.log("end");
 
 输出中 `end` 在 `inner:after-await` 之前。理解这一点，有助于读懂流式事件和工具执行之间的交错顺序。
 
+### 循环等待：先问“下一轮是否依赖这一轮”
+
+| 场景 | 写法 | 效果 |
+|---|---|---|
+| 下一步必须用上一步结果 | `const a = await f(); const b = await g(a);` | 串行，正确 |
+| 各项互不依赖，但想一起完成 | `await Promise.all(items.map(x => f(x)))` | 并发，最快 |
+| 互不依赖但要限制同时在跑的数量 | `mapLimit`（本章练习 3） | 分批并发 |
+| 数据一个一个流过来，逐个处理 | `for await...of` | 来一个处理一个 |
+
+口诀：**`await` 写在循环体里 = 一轮一轮等；`await` 写在循环外 = 所有任务先创建再一起等。** Pi 的流式响应处理用的就是第四种。
+
 ## 自测
 
 1. `async` 函数没有 `return` 时返回什么？
@@ -376,6 +400,9 @@ console.log("end");
 3. 为什么 `forEach(async () => {})` 不能保证等待完成？
 4. `Promise.all` 中一个任务失败后，其他任务一定会停止吗？
 5. 什么情况下应该使用 `for await...of`？
+6. `for (const x of items) { await f(x) }` 与 `await Promise.all(items.map(f))` 分别什么时候用？
+7. 为什么说 `await` 不阻塞 Node 进程？
+
 
 ### 参考答案
 
@@ -409,6 +436,21 @@ console.log("end");
 普通数组用 `for...of` 即可；异步迭代器用于“下一个值本身需要等待”的序列，用 `yield` 逐个产出。
 :::
 
+::: details 第 6 题 · 依赖关系决定写法
+
+循环里 `await` 让每一轮等待完成后才进入下一轮，适合下一轮依赖上一轮结果的场景（如先建目录再写文件）。`Promise.all(items.map(f))` 先把所有任务创建出来再一起等，适合互不依赖的场景（如同时读取多个文件）。
+
+判断时不要凭“看起来更快”选，而要问：“第二步需要第一步的输出吗？”需要就必须串行；不需要就并发。还要考虑外部限制：对同一 API 同时发 100 个请求可能被限流，这时用 `mapLimit` 折中。
+
+:::
+
+::: details 第 7 题 · 暂停的是函数，不是进程
+
+`await` 把当前 async 函数挂起并把控制权交还调用者，Node 的事件循环（event loop）继续处理其他任务（HTTP 请求、定时器、其他会话）。等底层 Promise 完成，函数才从微任务队列恢复。
+
+验证方法：写一个 `async` 函数等待 1 秒，紧接着在同步代码里 `setInterval` 每秒打印一次。你会看到定时器照常打印，证明进程没有被阻塞。若误用 `while` 空转等待，进程才会真的卡死。
+
+:::
 ## 练习
 
 1. 给本章的 `run()` 增加 `setTimeout` 和第二个 `await`，先写出预期输出再运行。

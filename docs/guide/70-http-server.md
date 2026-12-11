@@ -173,6 +173,18 @@ server.listen(3000, "127.0.0.1", () => {
 
 这段代码有几个值得单独理解的点。
 
+### 一个请求的一生
+
+| 阶段 | 对象/动作 | 常见坑 |
+|---|---|---|
+| 建连 | TCP socket → `request` 事件 | 把请求当长期对象 |
+| 解析 | `IncomingMessage` | 假设 body 一次性到齐 |
+| 路由 | `new URL(request.url, base)` | 自己用字符串切路径，漏查询串 |
+| 读写 | request/response 都是流 | 被背压拖垮 |
+| 收尾 | `response.end()` | 写两次响应或忘记结束 |
+
+响应体是流，不是“一次赋值”。每个请求最终必须结束一次响应；提前返回错误后就不要再继续往下写。
+
 ### 为什么用 `new URL(request.url, base)`
 
 `request.url` 是相对路径。给它一个 base，Node 才能解析路径和查询参数：
@@ -392,6 +404,14 @@ curl -i -X POST http://127.0.0.1:3000/api/runs \
 
 应当分别观察状态行、`content-type`、`content-length` 和响应体。不要只看浏览器页面“有没有显示”。
 
+### 优雅关闭不是 `kill`
+
+`server.close()` 只是停止接新连接并等待已有连接结束。SSE、WebSocket、定时器和后台任务不会自动结束，需要显式关闭并设上限。
+
+`headersTimeout`、`requestTimeout`、`keepAliveTimeout` 各自管一段等待，不要用一个超时解决所有问题。`response.write()` 返回 `false` 时表示对端消费不过来，应等 `drain` 再写。
+
+`curl -i` 看状态码与响应头，`curl -N` 关闭缓冲看流式输出，是验证服务行为最直接的手段。
+
 ## 常见误解
 
 1. “服务器返回了 `200` 就代表业务成功”。协议成功和业务失败是两件事，错误应使用合适状态码。
@@ -408,6 +428,9 @@ curl -i -X POST http://127.0.0.1:3000/api/runs \
 4. 让一个 handler 故意抛错，观察 `headersSent` 前后的行为差别。
 5. 用 `curl` 发一个不完整的 JSON，确认返回 `400 invalid_json` 而不是 `500`。
 6. 解释为什么 SSE 和 WebSocket 会让 `server.close()` 长时间不返回。
+
+7. `response.write()` 返回 `false` 后继续无限写会发生什么？
+8. 为什么调用了 `server.close()`，SSE 连接还可能存在？
 
 ### 参考答案
 
@@ -474,6 +497,24 @@ curl -i -X POST http://127.0.0.1:3000/api/runs \
 
 SSE 和 WebSocket 是长期连接，只要客户端不关闭、服务端也不发结束信号，连接就一直占用，回调永远不触发，`close()` 自然长时间不返回。正确关闭要：先标记 shutting down、`server.close()`、`server.closeIdleConnections()`，主动向 SSE/WebSocket 发送结束事件或关闭帧，取消后台 run，再用宽限期定时器兜底调用 `closeAllConnections()`；定时器要 `unref()`，避免自己阻止进程退出。
 :::
+
+
+::: details 第 7 题 · 内存被拖住
+
+返回 `false` 说明内核缓冲区或客户端消费不过来，数据被缓存在 Node 进程内存里。继续写会让缓冲无限增长，最终拖垮服务。
+
+正确做法是暂停生产，等 `drain` 事件再继续，或让上游流自己处理背压。
+
+:::
+
+::: details 第 8 题 · close 只停新连接
+
+`server.close()` 等待已有连接自然结束，而 SSE 是刻意长期打开的响应。除非主动 `response.end()` 或关闭底层 socket，它会一直挂着，进程也不会退出。
+
+优雅关闭要遍历并结束所有长连接，再给一个兜底超时强制退出。
+
+:::
+
 
 ## 下一章
 

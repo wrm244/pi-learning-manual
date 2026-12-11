@@ -55,6 +55,18 @@ flowchart TD
 
 界面可以在文字到达时更新，而不是等整段回复结束。
 
+### 三层事件像快递的三个阶段
+
+同一个“字”会从底层一路走到界面，途中换了三次包装：
+
+| 层 | 事件举例 | 类比 |
+|---|---|---|
+| Provider 归一化层 | `text_delta`、`toolcall_delta` | 干线运输：只管把增量搬过来 |
+| 消息事件层 | `message_start`、`message_update`、`message_end` | 分拣：按消息和内容块索引归位 |
+| Agent 业务事件层 | `turn_start`、`tool_execution_start`、`agent_end` | 派送：告诉业务“现在到了哪一步” |
+
+新手最常见的 bug 是把第一层的 delta 直接写进 Session，或把第三层的事件当成文本流。分层之后，问题就变成“哪一层没做自己的事”。
+
 ## 两种事件不要混淆
 
 Pi 中有两层常用事件。
@@ -330,6 +342,17 @@ renderFinal(await stream.result());
 
 这里的 `text` 只是显示缓存，不应作为最终历史来源。最终以 `message_end` 或 `result()` 返回的完整消息为准。
 
+### 事件顺序的四条不变量
+
+流式处理依赖几条不能破坏的顺序规则：
+
+1. `message_start` 一定在该消息的任何 delta 之前。
+2. 同一内容块的 delta 按索引归位；交错到达也不能串位。
+3. `toolcall_delta` 阶段参数还不完整，**不能执行工具**；要等 `toolcall_end`。
+4. `message_end` / `done` 之后才用最终消息做持久化，`partial` 只是共享的进行中对象。
+
+取消也要遵守这四条：abort 只是“不再产生新内容”，已有的结束事件仍要被消费，否则 UI 会永远停在“生成中”。
+
 ## 事件顺序不变量
 
 对于一条回复：
@@ -374,6 +397,9 @@ rg -n "text_delta|toolcall_delta|message_update|AssistantMessageEventStream" pac
 4. `done.reason` 可能是哪些值？
 5. 取消流后为什么仍然要等待清理？
 6. 最终持久化应以哪个对象为准？
+7. UI 为什么不能在收到 delta 时就写入 Session？
+8. 取消流后为什么仍要读完剩余事件？
+
 
 ### 参考答案
 
@@ -401,6 +427,21 @@ rg -n "text_delta|toolcall_delta|message_update|AssistantMessageEventStream" pac
 以 `done` 或 `error` 事件里的 `message`，或 `stream.result()` 返回的完整 `AssistantMessage` 为准；Agent 层则是 `message_end` 的 `message`。UI 里累加的 `text` 只是显示缓存，可能缺少 thinking 和 toolCall 块，也不含 usage、stopReason 等字段。持久化必须用完整消息，且不要在收到 `done` 后继续等同一流的增量，也不要让迟到事件修改已保存的消息。
 :::
 
+::: details 第 7 题 · delta 不是完整消息
+
+delta 只是片段：内容块可能还没结束，工具参数可能还没拼完，最终 stopReason 也还没出现。写进 Session 的应该是 `message_end` 之后的完整 `AssistantMessage`。
+
+UI 可以拿 `partial` 做增量渲染，但那是临时视图；历史快照必须是最终对象。否则撤销、重放和上下文组装都会读到半截消息。
+
+:::
+
+::: details 第 8 题 · 清理也要走完协议
+
+abort 之后底层可能还会发出 `message_end`、`done` 或 `error` 事件，用来关闭流、释放连接和子进程。消费者提前停止读取，常导致悬挂的 Promise、未清理的监听器和永远不结束的 UI 状态。
+
+正确模式是：收到取消后停止累加内容，但继续消费直到 `done`/`error`，并在 `finally` 里做清理。
+
+:::
 ## 练习
 
 1. 用 `EventStream` 模拟 text、toolcall、done 三类事件，逐个打印。

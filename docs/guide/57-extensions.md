@@ -160,6 +160,18 @@ flowchart TD
 - 扩展 factory 可能在从未启动 Session 的调用中运行，所以不要把长期后台资源直接放在 factory 里。
 - 长期进程、socket、watcher 等应在 `session_start` 启动，并在 `session_shutdown` 清理。
 
+### 扩展像流水线旁的质检员
+
+| 钩子 | 触发时机 | 常见用途 |
+|---|---|---|
+| `session_start` | 会话建立 | 读取状态、注册命令与工具 |
+| `input` | 用户输入进入前 | 改写、拦截或记录输入 |
+| `tool_call` | 工具执行前 | 校验参数、阻止危险路径 |
+| `tool_result` | 工具执行后 | 记录、脱敏或补充结果 |
+| `agent_end` / `agent_settled` | run 结束 / 最终稳定 | 清理、上报、恢复 UI |
+
+扩展不“拥有”Agent Loop，它只是在边界上观察与修改。因此钩子返回值的语义很重要：有些钩子允许改写内容，有些只能观察，还有些可以彻底阻止执行。
+
 ## 输入处理顺序
 
 普通用户输入进入 Agent 前大致经过：
@@ -271,6 +283,18 @@ flowchart TD
 
 不要让每次 `agent_end` 都无条件 `sendUserMessage()`，否则会话可能永远无法 settle。
 
+### ctx 的能力是分模式的
+
+`ctx` 是扩展和宿主之间的桥梁，但不是所有能力在所有模式都可用：
+
+| 能力 | interactive | print / json / rpc |
+|---|---|---|
+| `ctx.ui` 交互控件 | 可用 | 通常不可用，需要降级 |
+| `ctx.mode` | `interactive` 等 | `print`、`json`、`rpc` 等 |
+| Session entry / 状态读写 | 可用 | 可用 |
+
+可恢复状态应写入 Session entry（如 `appendCustomEntry`），而不是模块全局变量：进程重启后模块重新加载，变量丢失；Session 文件里的 entry 能随会话恢复。
+
 ## 扩展加载与安全
 
 扩展可以：
@@ -330,6 +354,9 @@ flowchart TD
 5. `ctx.mode` 有哪几个值？
 6. 为什么扩展权限 gate 不能替代沙箱？
 
+7. 为什么扩展状态要写进 Session entry，而不是模块全局变量？
+8. RPC 模式下 `ctx.ui` 不可用时，扩展应该怎么降级？
+
 ### 参考答案
 
 ::: details 第 1 题 · factory 与 Session 生命周期
@@ -367,6 +394,24 @@ flowchart TD
 
 `tool_call` 里的字符串包含检查也不是完整 shell 解析，大小写、换行、变量展开、脚本文件和包装命令都可能绕过。扩展 gate 适合确认和减少意外操作，真正的隔离仍要靠容器、受限账户、只读文件系统或远程执行环境。
 :::
+
+
+::: details 第 7 题 · 模块变量活不过一次进程重启
+
+扩展模块在每次启动时重新执行，模块级变量只存在于当前进程。会话文件则会持久化，并随分支、恢复一起重建。
+
+把状态写进 `custom` entry，启动时在 `session_start` 读回来，才能实现“扩展重启后仍记得之前做到哪”。
+
+:::
+
+::: details 第 8 题 · 用协议消息或日志代替界面
+
+RPC 客户端没有 TUI 控件，调用 `ctx.ui` 会失败或没有任何效果。降级做法是通过 RPC 事件通知客户端、写 stderr 日志，或把结果放进工具返回内容。
+
+设计扩展时先判断 `ctx.hasUI`/`ctx.mode`，再决定是否创建交互控件，这样同一份扩展能在终端与编辑器里共用。
+
+:::
+
 
 ## 练习
 

@@ -26,6 +26,20 @@ description: "理解 Pi 如何用 TypeScript 写源码、用 `tsc` 检查类型�
 | 声明文件 | `.d.ts` 文件，描述外部可见的类型形状 |
 | 类型擦除 | 删除类型语法，保留 JavaScript 运行时行为 |
 
+### 三个动作：写、查、产
+
+TypeScript 项目里最容易混的是三件事，用装修来类比：
+
+| 动作 | 命令 | 类比 |
+|---|---|---|
+| 检查 | `tsc --noEmit` | 验房：只挑毛病，不改房子 |
+| 构建 | `tsc` | 按图纸生产可交付的成品（`dist/`） |
+| 直接运行 | `node --experimental-strip-types` / `tsx` | 现场按图纸施工，不留成品 |
+
+本仓库根要求 Node `>=22.19.0`，可用类型剥离直接运行 `.ts`。老版本 Node 请用 `npx tsx`。
+
+关键结论：**检查通过 ≠ 产物可用**。构建配置（`tsconfig.build.json`）指向 `dist`，根配置可能指向源码，两者职责不同。
+
 ## 三个不同动作
 
 读 Pi 时先区分：
@@ -173,6 +187,14 @@ import { runAgentLoop } from "./agent-loop.ts";
 
 TypeScript 的 `allowImportingTsExtensions` 和 `rewriteRelativeImportExtensions` 允许源码使用 `.ts`，构建时把相对导入改写为 `.js`。阅读源码时看到 `.ts` 导入是正常的。
 
+### 类型问题排错三问
+
+1. **运行时能解析这个路径吗？** NodeNext 下源码写 `./helper.js`，编译后的 `dist` 里才有对应文件；写 `.ts` 在运行时找不到。
+2. **构建配置包含这个文件吗？** `include`/`exclude` 写错时，`tsc --noEmit` 通过但产物缺失。
+3. **这是类型还是值？** 只作类型用的导入写 `import type`，编译后不产生运行时导入，避免循环依赖和无用加载。
+
+再强调一次：`.d.ts` 只描述形状，运行时不存在；HTTP、JSON、工具参数仍要手写校验（第 36 章）。
+
 ## 类型检查范围
 
 根 `tsconfig.json` 的 `include` 包含：
@@ -256,6 +278,9 @@ node dist/main.js
 3. `import type` 解决什么问题？
 4. 为什么 `.d.ts` 不能替代运行时参数校验？
 5. NodeNext 下相对导入为什么需要扩展名？
+6. `tsconfig.build.json` 与根 `tsconfig.json` 为什么要分开？
+7. 为什么本仓库禁止用 `enum`？
+
 
 ### 参考答案
 
@@ -289,6 +314,21 @@ Node ESM 解析相对导入时按真实文件名查找，不像打包器那样�
 不写扩展名在 NodeNext 下会解析失败。这也是为什么在 Pi 源码里看到 `.ts` 导入是正常的。
 :::
 
+::: details 第 6 题 · 检查范围与产物范围不同
+
+根配置通常覆盖全部源码、测试与工具脚本，目的是尽量多地发现问题、且不需要产生文件，所以常用 `noEmit`。构建配置只针对要发布的入口，设置 `outDir: dist`、`rootDir: src` 和更窄的 `include`，保证产物目录结构稳定。
+
+混用会让 `dist/` 混入测试文件，或者构建产物路径与 `exports` 对不上——现象就是“类型检查通过，但 import 找不到 .d.ts”。
+
+:::
+
+::: details 第 7 题 · strip-only 的限制
+
+本仓库依赖 Node 的类型剥离：它只擦除类型标注，不转换语法。`enum` 会生成额外的运行时对象，不能靠简单擦除实现，因此不符合 strip-only 要求。
+
+替代方案是普通对象加联合类型：`const Level = { debug: 0, info: 1 } as const; type Level = keyof typeof Level`。既保留类型提示，又不产生运行时代码。
+
+:::
 ## 练习
 
 1. 在临时目录创建 `tsconfig.json`，分别运行 `tsc --noEmit` 和 `tsc`，比较生成物。

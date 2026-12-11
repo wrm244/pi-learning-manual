@@ -35,6 +35,18 @@ description: "深入 Agent 的工具执行阶段：默认并行模式实际并�
 | `terminate` | 本批工具全部要求提前结束时跳过下一轮模型调用 |
 | 清理 | 取消子进程、移除监听器、关闭流等执行后收尾 |
 
+### 把工具批次想成厨房出餐
+
+模型一次请求多个工具，像一张订单上有多道菜：
+
+| 阶段 | 厨房类比 | 代码里 |
+|---|---|---|
+| preflight | 配菜与检查，按单顺序做 | 参数校验、权限检查（串行） |
+| 执行 | 多个灶同时炒 | 默认并行执行工具 |
+| 结果 | 按订单顺序摆盘 | 持久化 toolResult 按源顺序 |
+
+事件里的 `tool_execution_end` 是“哪道菜先炒好”，历史里的结果顺序是“订单上的先后顺序”。两者不同是正常的，不是 bug。
+
 ## 默认是并行，但不是“所有阶段都乱序”
 
 `Agent` 默认 `toolExecution: "parallel"`。它的完整语义是：
@@ -322,6 +334,16 @@ async execute(toolCallId, params, signal) {
 
 子进程需要显式终止；文件流需要关闭；定时器需要清除。否则上层显示“已取消”，后台仍持有资源。
 
+### 并发安全三招
+
+并行执行带来速度，也带来共享状态竞争。按优先级选：
+
+1. **声明顺序**：给冲突工具 `executionMode: "sequential"`，整批会退化为顺序执行（代价是整批变慢）。
+2. **内部同步**：工具内部用锁、队列或原子操作保护共享文件/资源。
+3. **消灭共享**：让工具无状态，或通过参数传递全部所需信息，从源头避免竞争。
+
+取消也要覆盖到工具内部：abort 后只取消外层 Promise，子进程或网络请求可能仍在跑。要在工具里监听 signal 并清理资源。
+
 ## 并发安全
 
 并行执行适合：
@@ -454,6 +476,9 @@ rg -n "beforeToolCall|afterToolCall|executionMode|terminate|tool_execution_end" 
 5. `afterToolCall` 覆盖 `content` 时怎样保留结构化内容？
 6. 什么条件下 `terminate` 才会跳过下一轮请求？
 7. 工具抛错后模型还能看到什么？
+8. `beforeToolCall` 能拦截执行，`afterToolCall` 为什么不能阻止执行？
+9. `terminate` 为什么要求整批工具都同意才跳过下一轮？
+
 
 
 ### 参考答案
@@ -486,6 +511,21 @@ rg -n "beforeToolCall|afterToolCall|executionMode|terminate|tool_execution_end" 
 工具抛出的异常由运行时捕获，转成一条 `toolResult`：`toolCallId` 与 `toolName` 保持不变，`content` 是错误文本，`isError: true`，并带 `timestamp`。模型因此能看到“ENOENT: 文件不存在 path=src/config.ts”这类可操作信息，据此换路径或请用户介入。错误文本要清理控制字符并限制长度，不要把未处理对象直接 `String()` 成 `[object Object]`，也不要回填 API Key 或敏感绝对路径。
 :::
 
+::: details 第 8 题 · 钩子处在不同的时间点
+
+`beforeToolCall` 在 preflight 阶段运行，此时工具尚未执行，返回 `{ block: true }` 可以直接拦下来。`afterToolCall` 在工具已经跑完、副作用已经发生后调用，只能修正结果内容，不可能撤销已经发生的事。
+
+所以“要不要执行”的决策必须在 before 阶段做；after 适合补充、脱敏或替换展示内容。
+
+:::
+
+::: details 第 9 题 · 一批结果里只要有一条需要模型继续
+
+如果批次中某个工具的结果还需要模型判断下一步（例如返回了需要解释的数据），跳过下一轮就会丢失这次推理机会。只有整批都标记 `terminate`，才说明没有任何结果需要继续处理。
+
+这是一条保守规则：宁可多请求一次，也不要在仍有待处理信息时提前结束循环。
+
+:::
 ## 练习
 
 1. 构造两个工具：一个立即完成，一个延迟完成，记录 `tool_execution_end` 顺序和最终结果顺序。

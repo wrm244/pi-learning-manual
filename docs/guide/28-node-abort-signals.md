@@ -26,6 +26,19 @@ description: "理解 `AbortController`、`AbortSignal`、超时、取消传播�
 | 超时 | 到达时间上限后触发取消 |
 | 清理 | 移除监听器、关闭句柄、终止子进程等收尾动作 |
 
+### 把 AbortController 想成一只广播开关
+
+`AbortController` 是你手里的**开关**，`controller.signal` 是接到各个任务上的**广播通知线**。你按一下 `abort()`，所有拿着这根线的任务都会收到通知。
+
+| 对象 | 职责 | 类比 |
+|---|---|---|
+| `AbortController` | 发起取消，持有 signal | 开关本体 |
+| `AbortSignal` | 被传递、可监听的状态 | 广播线 + 当前是否已断开 |
+| `signal.reason` | 取消原因 | 通知里写的“为什么停” |
+| `addEventListener("abort", ...)` | 收通知后做的事 | 听到广播后关掉自己的设备 |
+
+取消是**协作式**的：任务必须自己检查信号并停止。它不会回滚已经写出去的文件、已经发出的请求或已经花掉的费用。
+
 ## AbortController 与 AbortSignal
 
 ```js
@@ -271,6 +284,17 @@ try {
 
 文件足够小时可能在取消前完成。用一个很大的临时文件观察取消行为。
 
+### 取消传播的四个检查点
+
+写可取消的异步函数时，逐个确认：
+
+1. **HTTP**：`fetch(url, { signal })`、`provider.stream(messages, { signal })`。
+2. **文件 / 流**：`readFile(path, { signal })`、流的 `pipeline(..., { signal })`。
+3. **子进程**：`spawn(cmd, args, { signal })`，或收到 abort 后 `child.kill()`。
+4. **自写代码**：在循环和 await 前后调用 `signal.throwIfAborted()`，并注册 `abort` 监听清理资源。
+
+最后在 `finally` 里 `removeEventListener`：长期存活的 signal 上挂着一次性监听器，是事件监听器泄漏的常见来源。
+
 ## 自测
 
 1. AbortController 与 AbortSignal 的职责分别是什么？
@@ -278,6 +302,9 @@ try {
 3. 取消会回滚已经执行的外部副作用吗？
 4. 为什么 `finally` 中要移除 SIGINT 监听器？
 5. 长期 Signal 上的监听器如何避免泄漏？
+6. `AbortSignal.timeout(ms)` 比手写 `setTimeout(() => controller.abort(), ms)` 好在哪？
+7. 为什么函数开头仍要检查 `signal.aborted`，而不能只注册 `abort` 监听器？
+
 
 ### 参考答案
 
@@ -311,6 +338,21 @@ Controller 只有一个，Signal 可以分发给 `fetch`、`readFile`、子进�
 要同时处理成功、失败和取消三条路径：把 `removeEventListener` 放在 `finally`，或让监听器挂在请求自己的短生命周期 Controller 上，而不是共享的长期 Signal。
 :::
 
+::: details 第 6 题 · 少写样板，还自带清理
+
+`AbortSignal.timeout(ms)` 返回一个超时后自动 abort 的 signal，内部定时器会被正确清理，还可以用 `AbortSignal.any([outer, timeout])` 与用户取消组合。
+
+手写 `setTimeout` 要记得 `clearTimeout`，否则任务提前完成时定时器仍挂在事件循环里；取消原因（reason）也需要自己设置。
+
+:::
+
+::: details 第 7 题 · 事件不会补发
+
+`addEventListener("abort", ...)` 只在**注册之后**发生的 abort 会触发。如果信号在你注册监听器之前就已经 abort，事件永远不会来，任务会傻等。
+
+所以先 `if (signal.aborted) throw signal.reason`，再注册监听；Node 里更简洁的写法是 `signal.throwIfAborted()`。这也是取消语义里“先查状态，再订阅变化”的通用规则。
+
+:::
 ## 练习
 
 1. 实现 `delay(ms, signal)`，分别在开始前、等待中取消，确认 Promise 的 rejection reason。
