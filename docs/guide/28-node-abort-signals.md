@@ -4,6 +4,23 @@
 
 理解 `AbortController`、`AbortSignal`、超时、取消传播和清理顺序。Agent 运行可能持续很久，用户必须能够中止，服务也必须能在关闭时停止后台工作。
 
+## 前置知识
+
+- 会使用 Promise 和 `async/await`。
+- 知道事件监听器需要移除。
+- 理解子进程、文件读取和网络请求都可能长时间运行。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 取消 | 请求正在运行的操作尽早停止，并报告取消原因 |
+| `AbortController` | 主动发出取消的一方 |
+| `AbortSignal` | 接收并观察取消状态的对象 |
+| 传播 | 把同一个 Signal 继续传给下游 API |
+| 超时 | 到达时间上限后触发取消 |
+| 清理 | 移除监听器、关闭句柄、终止子进程等收尾动作 |
+
 ## AbortController 与 AbortSignal
 
 ```js
@@ -23,6 +40,24 @@ controller.abort(new Error("用户取消"));
 - `signal.reason` 保存取消原因。
 
 `abort()` 默认 reason 是 `DOMException`，也可以传入自定义原因，通常使用 `Error`。
+
+用一张图区分“发出取消”和“观察取消”：
+
+```mermaid
+flowchart LR
+    User["用户 / 超时 / 服务关闭"] --> Controller["AbortController"]
+    Controller -->|"abort(reason)"| Signal["AbortSignal"]
+    Signal --> Fetch["fetch"]
+    Signal --> FS["readFile"]
+    Signal --> Child["子进程"]
+    Signal --> Agent["Agent run"]
+    Fetch --> Stop["各自停止并清理"]
+    FS --> Stop
+    Child --> Stop
+    Agent --> Stop
+```
+
+Controller 只有一个，Signal 可以传给多个下游。真正停止工作的不是 `abort()` 这一行，而是每个下游 API 都检查并响应同一个 Signal。
 
 ## 传递给支持 Signal 的 API
 
@@ -238,6 +273,14 @@ try {
 3. 取消会回滚已经执行的外部副作用吗？
 4. 为什么 `finally` 中要移除 SIGINT 监听器？
 5. 长期 Signal 上的监听器如何避免泄漏？
+
+## 练习
+
+1. 实现 `delay(ms, signal)`，分别在开始前、等待中取消，确认 Promise 的 rejection reason。
+2. 用 `AbortSignal.timeout(50)` 包住一个 500 毫秒的延迟，观察超时错误。
+3. 把同一个 Signal 传给 `fetch` 和文件读取，取消后分别观察两个操作的错误。
+4. 让一个函数在 `finally` 中移除 `abort` 监听器，验证成功和失败路径都执行清理。
+5. 阅读 `AgentSession.abort()`，列出它停止的每一类后台工作。
 
 ## 在 Pi 中继续观察
 

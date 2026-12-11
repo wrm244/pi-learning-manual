@@ -11,6 +11,23 @@
 - branching、fork、compaction、custom entry 如何写入。
 - 为什么多个进程不能安全地同时写同一个 Session。
 
+## 前置知识
+
+- 读完第 22、25、47 章。
+- 熟悉 JSONL、树结构和追加写入。
+- 知道模型上下文不是文件的全部内容。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| `SessionManager` | 负责创建、读取、追加、分支和投影 Session 的类 |
+| header | Session 文件第一行的元数据，不是树节点 |
+| `leafId` | 当前活动分支的末端 entry |
+| projection | 从树和 leaf 计算出的模型可见内容 |
+| fork | 从已有路径创建新的 Session 文件 |
+| custom entry | 扩展保存的任意状态，默认不进入模型上下文 |
+
 ## 源码与文档
 
 ```text
@@ -359,6 +376,14 @@ for await (const line of lines) {
 4. `branch()` 会不会创建新的 Session 文件？
 5. 为什么两个 Pi 进程不能安全地同时写同一个 Session？
 6. `buildSessionProjection()` 和 `buildSessionContext()` 的职责有什么不同？
+
+## 练习
+
+1. 用 `SessionManager` 创建内存 Session，追加用户和 assistant 消息，再打印 branch。
+2. 读取一个磁盘 Session，找出 header 和第一条 entry 的字段差异。
+3. 调用 `branch()` 后重新构建投影，确认旧分支没有被删除。
+4. 写一个 `custom` entry，再写一个 `custom_message`，比较二者是否进入模型上下文。
+5. 制造一条损坏 JSONL 行，观察加载逻辑是跳过、报错还是恢复。
 
 ## 下一章
 

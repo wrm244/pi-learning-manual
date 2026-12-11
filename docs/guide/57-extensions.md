@@ -12,6 +12,23 @@ Extension 是 Pi 最重要的可编程边界之一。本章理解：
 - TUI、RPC、print 模式下 UI 能力的差异。
 - 扩展为什么必须来自可信来源。
 
+## 前置知识
+
+- 读完第 18、34、43、54 章。
+- 能写函数、对象和事件监听器。
+- 理解扩展运行在 Pi 进程内，拥有进程权限。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| Extension factory | 模块默认导出的初始化函数，接收 `ExtensionAPI` |
+| lifecycle event | `session_start`、`tool_call`、`agent_settled` 等生命周期钩子 |
+| `tool_call` | 工具执行前可阻止或修改参数的事件 |
+| `tool_result` | 工具执行后可观察或修改结果的事件 |
+| UI context | 只在某些运行模式下可用的交互能力 |
+| 状态恢复 | 把扩展状态写入 Session entry，下次启动重建 |
+
 ## 源码与文档
 
 ```text
@@ -307,6 +324,14 @@ flowchart TD
 4. 扩展如何保存可恢复的状态？
 5. `ctx.mode` 有哪几个值？
 6. 为什么扩展权限 gate 不能替代沙箱？
+
+## 练习
+
+1. 写一个最小扩展，在 `session_start` 打印当前模式。
+2. 注册一个只读工具，再注册一个命令，比较二者的调用入口。
+3. 在 `tool_call` 中阻止访问某个路径，记录阻止原因。
+4. 用 `appendCustomEntry` 保存状态，重启后从 `session_start` 恢复。
+5. 在 RPC 模式下尝试使用 `ctx.ui`，设计一个无 UI 的降级路径。
 
 ## 下一章
 

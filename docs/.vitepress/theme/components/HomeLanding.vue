@@ -75,7 +75,7 @@ const routes = [
     label: "完整路线",
     title: "从第一行 JavaScript 读到 Agent 源码",
     description: "适合时间充足、想系统掌握语言、Node、Agent 和 Pi 的读者。",
-    sequence: ["03", "04", "10", "20", "30", "40", "50"],
+    sequence: ["03", "04", "05", "10", "20", "30", "40", "50"],
     link: "/guide/00-roadmap"
   },
   {
@@ -83,7 +83,7 @@ const routes = [
     label: "先理解 Agent",
     title: "沿着一次请求，把循环与状态拆开",
     description: "先建立消息、工具调用、Session 和 Compaction 的心智模型。",
-    sequence: ["40", "41", "43", "47", "48", "54"],
+    sequence: ["05", "40", "41", "43", "47", "48", "54"],
     link: "/guide/40-llm-basics"
   },
   {
@@ -91,7 +91,7 @@ const routes = [
     label: "直接读源码",
     title: "从 CLI 入口追到工具与 RPC",
     description: "按调用链阅读真实包，不在目录树里随机漫游。",
-    sequence: ["52", "54", "44", "57", "61"],
+    sequence: ["05", "52", "54", "44", "57", "61"],
     link: "/guide/86-source-reading-map"
   }
 ];
@@ -198,8 +198,8 @@ const method = [
             </a>
           </div>
           <ul class="facts" aria-label="手册规模">
-            <li><strong>79</strong><span>章</span></li>
-            <li><strong>230</strong><span>张图</span></li>
+            <li><strong>80</strong><span>章</span></li>
+            <li><strong>245</strong><span>张图</span></li>
             <li><strong>3</strong><span>条路线</span></li>
             <li><strong>0</strong><span>付费依赖</span></li>
           </ul>
@@ -394,7 +394,7 @@ const method = [
       <div class="section-inner start-layout">
         <div>
           <p class="section-label">从这里开始</p>
-          <h2 id="start-title">00 → 01 → 03 → 04 → 10</h2>
+          <h2 id="start-title">00 → 01 → 03 → 04 → 05 → 10</h2>
           <p>
             第一次读，先完成路线、仓库地图、终端基础和 JavaScript 起步，
             再进入运行时与 Agent 原理。

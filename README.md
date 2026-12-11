@@ -21,7 +21,7 @@ pnpm run preview
 
 ## 目录
 
-- `docs/guide/`：79 章正文
+- `docs/guide/`：80 章正文
 - `docs/.vitepress/`：VitePress 配置与主题
 - `docs/public/`：静态资源
 - `.github/workflows/deploy.yml`：GitHub Pages 部署

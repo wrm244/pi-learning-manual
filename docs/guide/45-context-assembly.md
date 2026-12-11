@@ -10,6 +10,23 @@
 - `transformContext` 与 `convertToLlm` 的职责。
 - 为什么不能只按“消息条数”裁剪。
 
+## 前置知识
+
+- 读完第 40、43 章。
+- 知道 session 历史最终会变成消息数组。
+- 理解 token 预算和上下文窗口。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 上下文 | 本次请求实际发送给模型的 system、消息、工具声明和预算结果 |
+| 投影 | 从完整 Session 树中选出当前分支并生成可见内容 |
+| `context_edit` | 用新内容替换或省略旧 entry 的模型上下文，但不删原始记录 |
+| 裁剪 | 在 token 预算内移除或替换旧内容 |
+| reserve | 为输出和错误余量预留的 token |
+| `convertToLlm` | 把 Agent 内部消息转换成模型能理解的四种角色消息 |
+
 ## 上下文不是一个字符串
 
 初学者常把上下文想成：
@@ -324,6 +341,14 @@ rg -n "buildContextEntries|buildSessionProjection|buildSessionContext|convertToL
 4. 为什么裁剪不能只留下 assistant 的工具调用而丢掉 toolResult？
 5. `transformContext` 和 `convertToLlm` 的职责边界是什么？
 6. 调试“模型看不到某条消息”时，应检查哪几层？
+
+## 练习
+
+1. 给定 system、工具声明和 10 条历史，估算各自占用的 token。
+2. 构造一个分支 Session，分别列出全树、当前分支和最终投影。
+3. 用 `context_edit` 省略一条旧消息，确认原始 entry 仍然存在。
+4. 写一个 `transformContext`，把旧工具结果替换成摘要，再比较请求大小。
+5. 故意裁掉一个 assistant Tool Call 但保留 Tool Result，观察模型上下文为什么非法。
 
 ## 下一章
 

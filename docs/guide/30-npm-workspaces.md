@@ -4,6 +4,24 @@
 
 读懂 Pi 根目录和每个包里的 `package.json`，理解 npm workspaces 如何把多个包放进同一个仓库，以及依赖、脚本、入口和版本之间的关系。
 
+## 前置知识
+
+- 会运行 `npm` 或从零运行 `node` 脚本。
+- 知道相对导入、包名和 `node_modules` 的基本含义。
+- 理解 JSON 对象的结构。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 包 | 一个有 `package.json`、名称、版本和入口的发布单元 |
+| workspace | 根仓库统一管理的子包 |
+| 依赖 | 当前包运行时需要的其他包 |
+| 开发依赖 | 只在开发、检查或测试时需要的包 |
+| 精确版本 | 写成 `1.2.3`，不使用 `^` 自动升级 |
+| `exports` | 包公开给外部导入的子路径映射 |
+| 锁文件 | 记录实际安装版本和依赖关系的文件 |
+
 ## 为什么需要包管理
 
 一个 Node 项目通常不只有自己写的 `.js` 或 `.ts` 文件。它还会使用别人发布的库，例如：
@@ -267,6 +285,14 @@ npm run build --workspace=@earendil-works/pi-agent-core
 3. `dependencies` 与 `devDependencies` 的边界是什么？
 4. 为什么不能从另一个包的 `src/` 直接相对导入？
 5. 锁文件为什么不能手工改？
+
+## 练习
+
+1. 画出根 `package.json`、`packages/agent/package.json` 和 `node_modules` 之间的三层关系。
+2. 找到 `workspaces` 字段，说明它为什么让子包可以互相用包名导入。
+3. 比较一个 `dependencies` 和一个 `devDependencies`，判断它们在发布后是否仍需要。
+4. 查看某个包的 `exports`，尝试导入一个未公开的子路径，记录错误。
+5. 解释 `package-lock.json` 与 `node_modules` 的区别，以及为什么不能只保留其中一个。
 
 ## 下一章
 

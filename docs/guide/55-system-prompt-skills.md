@@ -10,6 +10,23 @@
 - Prompt Template 如何把 `/name args` 展开成消息文本。
 - 项目资源为什么要先经过 trust。
 
+## 前置知识
+
+- 读完第 34、45、51 章。
+- 理解 Markdown 文本和模板变量。
+- 知道 system prompt 不是用户消息。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| system prompt | 每次请求都发送给模型的行为说明和资源清单 |
+| preamble | 默认系统提示的主要说明部分 |
+| Skill | 带 `SKILL.md` 的可按需加载能力包 |
+| Prompt Template | `/name args` 展开成消息文本的模板 |
+| 资源发现 | 从全局和项目目录收集提示、Skill 与模板 |
+| trust | 决定项目级资源是否允许加载 |
+
 ## 源码位置
 
 ```text
@@ -305,6 +322,14 @@ flowchart LR
 4. `/skill:name` 与模型自动读取 Skill 有何区别？
 5. 模板的 `$@` 和 `${@:2}` 分别是什么？
 6. 为什么项目 Skill 需要 trust，但 trust 仍不是沙箱？
+
+## 练习
+
+1. 把系统提示拆成 section，标出哪些来自默认、哪些来自用户追加。
+2. 创建两个 Skill，比较启动时 system prompt 只放索引与手动加载全文后的差异。
+3. 写一个带 `$@` 的 Prompt Template，再用 `/name a b` 运行。
+4. 在 `customPrompt`、`appendSystemPrompt`、`forceSystemPrompt` 中任选两个比较输出。
+5. 从未信任项目加载 Skill，确认 trust 在哪一步阻止它。
 
 ## 下一章
 

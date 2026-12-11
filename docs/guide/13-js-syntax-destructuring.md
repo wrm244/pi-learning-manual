@@ -4,6 +4,49 @@
 
 掌握阅读 Pi 源码最常用的语法：解构、展开、可选链、空值合并、模板字符串、数组方法、对象遍历和条件分支。目标不是背语法，而是看到一行复杂表达式能拆开理解。
 
+## 前置知识
+
+- 会创建对象、数组和函数。
+- 理解函数参数与返回值。
+- 知道 `null` 和 `undefined` 都表示“没有值”。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 解构 | 从对象或数组中按位置或字段名取出值 |
+| 展开 | 把数组元素或对象字段铺进新容器 |
+| 短路 | 左边已经能决定结果时，右边不再求值 |
+| 空值合并 | 只在 `null` / `undefined` 时使用默认值 |
+| 链式调用 | 前一个方法返回新值，后一个方法继续处理 |
+| 标签联合 | 用共同的 `type` 字段区分不同数据分支 |
+
+## 先别急着背语法
+
+真实源码里，一行代码往往同时用了解构、箭头函数、`flatMap` 和条件表达式。初学时不要试图一眼看懂整行，先把它拆成几个可以单独求值的小步。
+
+看一条 Pi 中的真实代码，位于 `packages/coding-agent/src/core/agent-session.ts`：
+
+```ts
+const toolCallIds = new Set(
+  message.content.flatMap((block) =>
+    block.type === "toolCall" ? [block.id] : [],
+  ),
+);
+```
+
+第一次看会觉得很密。按从内到外的顺序拆：
+
+1. `message.content` 是一个内容块数组。
+2. `flatMap` 对每个 `block` 调用函数。
+3. 如果 `block.type` 是 `"toolCall"`，返回 `[block.id]`；否则返回空数组 `[]`。
+4. `flatMap` 把每个小数组摊平一层，得到所有工具调用 ID。
+5. `new Set(...)` 去掉重复 ID。
+
+最后得到的是一个集合，后续可以用 `toolCallIds.has(id)` 判断某个 `toolResult` 是否对应已知工具调用。
+
+这条链里没有“高级魔法”，只是五个小动作连在一起。读复杂表达式时，先问：每一步的输入和输出分别是什么？
+
 ## 解构
 
 ### 对象解构
@@ -317,6 +360,26 @@ console.log(assistantTexts);
 
 读复杂链式调用时，按行拆开，不要一次在脑中求值。
 
+### 读链式调用的四步法
+
+1. 找起点：最左边接收数据的对象是谁？
+2. 找方法：每一步调用的是 `map`、`filter`、`find`，还是别的函数？
+3. 写中间值：拿两三条样本数据，手动写出第一步和第二步的结果。
+4. 看分支：回调里的 `if` 或三元表达式，对当前样本会走哪条路？
+
+例如把上一节拆开，可以临时改写成：
+
+```js
+const assistantMessages = messages.filter(
+  (message) => message.role === "assistant",
+);
+const assistantTexts = assistantMessages.map(
+  (message) => message.content,
+);
+```
+
+两段代码效果相同，但拆开后更容易在调试器里逐行观察。等确定逻辑正确，再合并成链式写法。
+
 ## 自测
 
 1. 对象解构时如何重命名字段？
@@ -325,6 +388,14 @@ console.log(assistantTexts);
 4. `map`、`filter`、`find` 的返回值分别是什么？
 5. 为什么 `every` 对空数组返回 `true` 可能导致逻辑错误？
 6. 为什么用 `type` 字段判断联合类型比 `in` 更好？
+
+## 练习
+
+1. 从 `messages` 中筛出所有 `role === "assistant"` 的消息，再提取它们是文本还是 Tool Call。
+2. 用 `flatMap` 收集所有 `content` 中 `type === "text"` 的 `text` 字段。
+3. 写一个 `getFirstToolCall(message)`，没有 Tool Call 时返回 `null`。
+4. 把本章的 `assistantTexts` 链式写法拆成三个变量，再逐步合并回去。
+5. 找一条 Pi 源码中的复杂链式调用，用“起点、方法、中间值、分支”四步写在纸上。
 
 ## 下一章
 

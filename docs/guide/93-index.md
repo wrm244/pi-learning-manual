@@ -13,6 +13,7 @@
 | 开发环境与第一次运行 | [第 2 章](02-dev-environment.md) |
 | 终端、命令与读代码 | [第 3 章](03-terminal-and-reading-code.md) |
 | 第一次写 JavaScript | [第 4 章](04-js-first-steps.md) |
+| 先看懂一次 Agent 请求 | [第 5 章](05-first-agent-request.md) |
 
 ## JavaScript
 
@@ -135,9 +136,13 @@
 
 ## 按问题查
 
+### 我想先理解一次 Agent 请求
+
+[第 5 章](05-first-agent-request.md) -> [第 40 章](40-llm-basics.md) -> [第 43 章](43-agent-loop-trace.md) -> [第 47 章](47-session-tree.md) -> [第 54 章](54-agent-session.md)
+
 ### 我想理解 Agent 为什么循环
 
-[第 40 章](40-llm-basics.md) -> [第 41 章](41-tool-calling.md) -> [第 43 章](43-agent-loop-trace.md) -> [第 80 章](80-mini-agent.md)
+[第 5 章](05-first-agent-request.md) -> [第 40 章](40-llm-basics.md) -> [第 41 章](41-tool-calling.md) -> [第 43 章](43-agent-loop-trace.md) -> [第 80 章](80-mini-agent.md)
 
 ### 我想知道工具结果去了哪里
 

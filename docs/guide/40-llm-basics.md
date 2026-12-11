@@ -12,6 +12,23 @@
 
 这一章不要求模型账号。所有例子都可以用类型、JSON 和本地计算来理解。
 
+## 前置知识
+
+- 完成第 5 章，知道 Agent 由模型、宿主和工具组成。
+- 能读对象、数组和可辨识联合。
+- 知道 Token 是文本被切分后的计量单位，而不是字符数。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| LLM | 接收上下文并预测后续内容的语言模型 |
+| 无状态 | 服务端不自动保留你的上一轮对话，历史必须由调用方重发 |
+| Token | 模型处理文本时的离散单位，不等同于字符或汉字 |
+| 上下文窗口 | 一次请求中模型能看到的输入与输出 token 总量上限 |
+| StopReason | 模型这一轮为什么停止的稳定枚举 |
+| Usage | 本次请求消耗的输入、输出和缓存 token 统计 |
+
 ## 模型是一个无状态函数
 
 从程序角度看，聊天模型近似于：
@@ -319,6 +336,14 @@ rg -n "export type Message|export type StopReason|interface Usage" packages/ai/s
 4. `toolUse` 与工具执行成功有什么区别？
 5. 为什么保存 `usage` 和 `stopReason` 对调试很重要？
 6. 发生 `length` 时，直接重试可能有什么风险？
+
+## 练习
+
+1. 用 JSON 写出一次包含 system、user、assistant 和 toolResult 的请求快照。
+2. 把一段中英文混合文本按 token 粗略切分，比较字符数、字节数和 token 数为什么不同。
+3. 给定 `contextWindow` 和 `maxTokens`，计算一次请求最多还能放多少历史 token。
+4. 为 `stopReason` 的每个值写一个真实场景，并说明宿主下一步该做什么。
+5. 找出 Pi 中保存 `usage` 的 Session entry，说明它为什么属于审计信息。
 
 ## 下一章
 

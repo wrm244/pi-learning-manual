@@ -30,7 +30,7 @@ pi/
 ├── apps/              实验性或部署型应用
 ├── examples/          示例（部分包内也有 examples）
 ├── scripts/           构建、检查、发布辅助脚本
-├── docs/              仓库级文档和本手册
+├── docs/              仓库级文档、设计说明和示例
 ├── package.json       根 workspace 配置
 ├── tsconfig.json      TypeScript 根配置
 └── test.sh            非 e2e 测试入口

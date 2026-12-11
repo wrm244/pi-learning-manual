@@ -4,6 +4,23 @@
 
 掌握函数是一等值、作用域链、闭包、回调和高阶函数。Pi 的扩展、事件订阅、工具执行和异步回调大量使用这些概念。
 
+## 前置知识
+
+- 会声明变量、对象和数组。
+- 见过函数参数和 `return`。
+- 知道 `console.log` 能打印函数和对象。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 作用域 | 一个变量名在代码中能被访问的范围 |
+| 词法环境 | 函数定义时所在的那组变量绑定 |
+| 闭包 | 函数加上它仍能访问的词法环境 |
+| 回调 | 作为参数传入、稍后由别人调用的函数 |
+| 高阶函数 | 接收函数或返回函数的函数 |
+| 取消订阅 | 移除事件监听器，避免旧回调继续运行和占用内存 |
+
 ## 函数声明与函数表达式
 
 ```js
@@ -139,6 +156,29 @@ console.log(next()); // 2
 
 `createCounter` 已经返回，但返回的函数仍然记得 `count`。这就是闭包。
 
+不要把它理解成“函数里藏了一个数值”。更准确的画面是：变量 `count` 属于 `createCounter` 创建的那次调用环境，返回的函数一直保留着对那个环境的引用。
+
+```mermaid
+flowchart LR
+    Call["调用 createCounter()"] --> Env["词法环境<br/>count = 0"]
+    Env --> Fn["返回的函数"]
+    Fn -->|"第一次调用"| First["读取 0，写回 1"]
+    Fn -->|"第二次调用"| Second["读取 1，写回 2"]
+    First -.->|"修改的是同一个 count"| Env
+    Second -.-> Env
+```
+
+逐步走一遍：
+
+| 步骤 | 正在发生什么 | `count` 的值 | `next()` 返回 |
+|---|---|---|---|
+| 1 | 调用 `createCounter()` | `0` | 尚未调用 |
+| 2 | 返回内部函数 | `0` | 尚未调用 |
+| 3 | 第一次调用 `next()` | `1` | `1` |
+| 4 | 第二次调用 `next()` | `2` | `2` |
+
+闭包保存的是绑定，不是创建时的快照。所以多次调用会看到并修改同一个 `count`。
+
 闭包常用于：
 
 - 保存私有状态。
@@ -167,20 +207,31 @@ console.log(createFunctions().map((fn) => fn())); // [0, 1, 2]
 闭包会让被捕获的变量在函数存活期间保留：
 
 ```js
-function attach(hugeData) {
-  window.addEventListener("click", () => {
+import { EventEmitter } from "node:events";
+
+function attach(emitter, hugeData) {
+  const handler = () => {
     console.log(hugeData.length);
-  });
+  };
+
+  emitter.on("tick", handler);
+  return () => emitter.off("tick", handler);
 }
 ```
 
-只要监听器不移除，`hugeData` 就可能一直占用内存。Agent 的事件订阅、工具回调和 Session 监听器同样需要取消。
+只要监听器不移除，`hugeData` 就可能一直占用内存。函数返回的 `unsubscribe` 让调用者能在任务结束时移除同一个 `handler`：
 
 ```js
-const unsubscribe = session.subscribe(handler);
+const emitter = new EventEmitter();
+const unsubscribe = attach(emitter, new Array(1_000_000).fill("x"));
+
 // 不再需要时
 unsubscribe();
 ```
+
+注意 `off()` 必须拿到注册时的同一个函数引用，所以要把 `handler` 存起来，而不是每次重新写一个箭头函数。
+
+Pi 的 `session.subscribe()`、工具回调和扩展事件也遵循同样的生命周期原则：订阅时保存取消函数，销毁时清理。
 
 ## 高阶函数
 
@@ -273,6 +324,13 @@ console.log(double(10)); // 20
 4. `let` 和 `var` 在循环闭包中的行为为什么不同？
 5. 高阶函数和回调是什么关系？
 6. 为什么订阅事件后要保存取消函数？
+
+## 练习
+
+1. 连续创建两个计数器，确认它们各自拥有独立的 `count`。
+2. 把 `createCounter` 中的 `let count` 改成对象 `{ value: 0 }`，观察闭包捕获的是对象引用。
+3. 给 `attach()` 增加第三个事件 `error`，思考为什么取消函数只移除它注册的那个 `handler`。
+4. 写一个 `once(fn)` 高阶函数：返回的新函数最多调用原函数一次。
 
 ## 下一章
 

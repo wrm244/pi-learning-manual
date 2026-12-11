@@ -4,6 +4,23 @@
 
 理解 JavaScript 的动态类型、`Error`、同步与异步错误、错误传播和边界校验。你不需要一开始就记住所有类型，但必须能判断“这里可能是什么值，失败时会发生什么”。
 
+## 前置知识
+
+- 会读函数调用栈中的文件名和行号。
+- 知道 `try/catch/finally` 的基本写法。
+- 理解 `null` 与 `undefined` 的区别。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 抛出 | 用 `throw` 让当前流程进入错误状态 |
+| 捕获 | 用 `catch` 接收并处理错误 |
+| 传播 | 当前函数不处理，让错误继续交给调用者 |
+| 错误边界 | 一个明确决定“在这里处理还是继续抛”的位置 |
+| 运行时校验 | 程序运行时检查外部数据是否真的符合假设 |
+| `cause` | 在包装错误时保留原始底层错误 |
+
 ## JavaScript 的值有类型，变量没有
 
 ```js
@@ -89,6 +106,46 @@ function parsePort(text) {
 ```
 
 `throw` 可以抛出任意值，但不建议抛出字符串或普通对象。`Error` 带调用栈，便于定位。
+
+### 先读懂一个真实报错
+
+初学者最常看到的是这种错误：
+
+```text
+TypeError: Cannot read properties of undefined (reading 'id')
+    at loadSession (file:///tmp/session.mjs:4:20)
+    at main (file:///tmp/session.mjs:12:3)
+```
+
+它由三部分组成：
+
+1. `TypeError` 是错误类别。
+2. `Cannot read properties of undefined (reading 'id')` 说明你在一个 `undefined` 上读取 `.id`。
+3. 下面的 `at ...` 是调用栈，最上面通常是错误发生位置，往下是调用它的函数。
+
+对应的错误代码通常长这样：
+
+```js
+function loadSession(data) {
+  return data.session.id;
+}
+
+const data = {};
+loadSession(data);
+```
+
+`data.session` 是 `undefined`，再读取 `.id` 就抛错。修复不是简单加一个 `?.` 让错误消失，而是要先决定：缺失 `session` 是否合法？如果合法，应该返回什么默认值？如果不合法，应该抛出带有上下文的错误。
+
+```js
+function loadSession(data) {
+  if (!data.session) {
+    throw new Error("Session 数据缺少 session 字段");
+  }
+  return data.session.id;
+}
+```
+
+`?.` 适合“缺失是正常情况”的读取；如果缺失代表输入损坏，应尽早用清楚的信息失败。
 
 ## 自定义错误类型
 
@@ -278,6 +335,14 @@ try {
 3. `finally` 适合做什么？
 4. 工具执行为什么要把异常转换成 tool result？
 5. 什么情况下应该让错误继续向上抛出？
+
+## 练习
+
+1. 运行本章的 `loadSession` 例子，完整读出错误的名称、消息和调用栈。
+2. 分别用可选链和显式 `if` 处理缺失的 `session`，说明两者语义差异。
+3. 写一个 `readJsonFile(path)`，在文件不存在、JSON 语法错误、字段缺失时给出三种可区分的错误。
+4. 把工具边界示例改成一个真实函数，确保任何异常都返回 `isError: true`，且不泄露密钥。
+5. 找一个 Node 内置模块的错误，记录它的 `code`、`message`、`stack` 和 `cause`。
 
 ## TypeScript 的作用
 

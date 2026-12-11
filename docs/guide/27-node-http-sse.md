@@ -4,6 +4,23 @@
 
 用 Node 内置 `http` 模块实现 JSON API、请求体读取、错误响应和 Server-Sent Events。理解请求/响应生命周期后，全栈章节会把它扩展成带认证和 Agent 流式输出的服务。
 
+## 前置知识
+
+- 理解 `async/await` 和 `try/catch`。
+- 知道 JSON 序列化与反序列化。
+- 会用 `curl` 观察状态码和响应头。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 请求 | 客户端发来的方法、路径、头和可选请求体 |
+| 响应 | 服务端返回的状态码、头和可选响应体 |
+| 路由 | 根据方法和路径选择处理函数 |
+| 状态码 | 表示请求结果类别的三位数字 |
+| SSE | Server-Sent Events，服务端持续向客户端发送文本事件 |
+| 帧 | SSE 中由一个空行分隔的一组字段 |
+
 ## 最小服务器
 
 ```js
@@ -22,6 +39,23 @@ server.listen(3000, "127.0.0.1", () => {
 ```
 
 请求对象是 `IncomingMessage`，响应对象是 `ServerResponse`。一次请求必须最终调用 `response.end()`。
+
+可以把一次请求拆成固定的生命周期：
+
+```mermaid
+sequenceDiagram
+    participant Client as 客户端
+    participant Server as Node 服务器
+    participant Handler as 路由处理函数
+    Client->>Server: 请求行 + headers
+    Client->>Server: 可选 body（分块）
+    Server->>Handler: 调用 request 处理
+    Handler->>Server: writeHead + write/end
+    Server-->>Client: 响应头 + 响应体
+    Note over Handler: 任何时候都可能抛错或断开
+```
+
+`request.url` 只包含路径和查询串，不包含协议、主机和端口。所以路由代码通常用 `new URL(request.url ?? "/", "http://localhost")` 解析路径；真正的公开 URL 还要结合反向代理和 `Host` 头，不能直接信任用户输入。
 
 ## 路由
 
@@ -342,6 +376,14 @@ curl -N http://127.0.0.1:3000/events
 3. SSE 事件之间如何分隔？
 4. 客户端断开后，服务端需要清理什么？
 5. 为什么不应把内部 Agent 事件原样暴露给浏览器？
+
+## 练习
+
+1. 给最小服务器增加 `/health` 和 404 两条路径，用 `curl -i` 检查状态码和响应头。
+2. 实现一个只接受 JSON 的 `POST /echo`，限制请求体大小为 64 KiB。
+3. 让处理函数抛错，确认响应不会一直挂起，并返回稳定的 JSON 错误。
+4. 用 `curl -N` 读取 SSE，观察空行如何分隔事件。
+5. 在客户端中途断开时，打印 `request` 的 `close` 和 `aborted` 事件，确认定时器被清理。
 
 ## 在 Pi 中继续观察
 

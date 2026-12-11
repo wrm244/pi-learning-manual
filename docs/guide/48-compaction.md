@@ -11,6 +11,23 @@
 - `overflow`、`threshold`、`manual` 三种原因的区别。
 - 失败、取消和 `context_edit` 的关系。
 
+## 前置知识
+
+- 读完第 45、47 章。
+- 理解 token 预算和当前分支投影。
+- 知道工具调用后必须保留对应的 toolResult。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 切点 | 旧历史与新保留历史的边界 |
+| `firstKeptEntryId` | 压缩后第一条继续保留原文的 entry |
+| 摘要 | 用一段新文本代表更早历史，供后续请求使用 |
+| `threshold` | 达到上下文比例阈值后主动压缩 |
+| `overflow` | Provider 报告超出上下文后被动恢复 |
+| `manual` | 用户、RPC 或扩展显式请求的压缩 |
+
 ## 问题
 
 Agent 的一次长任务可能有：
@@ -418,6 +435,14 @@ rg -n "DEFAULT_COMPACTION_SETTINGS|keepRecentTokens|findCutPoint|firstKeptEntryI
 5. `reserveTokens` 和 `keepRecentTokens` 各控制什么？
 6. overflow 恢复失败后，`context_edit` omission 会怎样？
 7. 为什么摘要不能代替精确文件读取？
+
+## 练习
+
+1. 用 20 条消息构造一次压缩，标出保留消息和摘要覆盖范围。
+2. 把切点放在 toolResult 前后各试一次，解释为什么其中一个非法。
+3. 给 `threshold` 压缩和 `overflow` 压缩分别写一个触发场景。
+4. 模拟压缩失败和取消，检查原始 entry 是否仍然可读。
+5. 设计一个摘要模板，必须包含目标、约束、进度、决策和下一步。
 
 ## 下一章
 

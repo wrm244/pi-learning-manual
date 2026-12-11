@@ -11,6 +11,23 @@
 - 为什么 `branch()` 不删除历史。
 - 如何从树重建模型上下文。
 
+## 前置知识
+
+- 读完第 13、22、25、40 章。
+- 理解 JSONL 的行边界和追加写入。
+- 知道当前分支决定模型看到的历史。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| Session | 一次可恢复对话的完整文件和元数据 |
+| entry | Session 中的一条追加记录，可以是消息、模型切换、压缩或扩展状态 |
+| root | 没有 `parentId` 的起始 entry |
+| leaf | 当前活动分支的末端 entry |
+| branch | 从根到某个 leaf 的一条路径，或切换到另一条路径的动作 |
+| projection | 从完整树和当前 leaf 计算出的模型可见上下文 |
+
 ## 文件在什么位置
 
 默认目录类似：
@@ -394,6 +411,14 @@ rg -n "CURRENT_SESSION_VERSION|interface SessionHeader|type SessionEntry|buildSe
 5. 为什么当前 leaf 决定模型看到的历史？
 6. Compaction 和 `context_edit` 都不修改原始记录，它们的区别是什么？
 7. 为什么多个进程不能安全地同时追加同一个 Session？
+
+## 练习
+
+1. 用 5 条 entry 手画一棵有两条分支的 Session 树，标出 `id`、`parentId` 和 `leafId`。
+2. 调用 `branch()` 后指出哪些 entry 仍然存在，当前路径如何变化。
+3. 写一个从 leaf 回溯到 root 的函数，把结果反转成路径顺序。
+4. 分别加入 `custom` 和 `custom_message`，判断哪个进入模型上下文。
+5. 用 `context_edit` 和 `compaction` 各改一次投影，比较原始文件是否变化。
 
 ## 下一章
 

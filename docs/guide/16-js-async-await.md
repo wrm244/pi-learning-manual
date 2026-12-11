@@ -4,6 +4,22 @@
 
 掌握 `async` 函数、`await` 的暂停与恢复、顺序和并发、错误处理、异步迭代。目标是能读懂 Pi 中大量出现的异步方法，并能判断一段代码到底在等待什么。
 
+## 前置知识
+
+- 理解 Promise 的 pending、fulfilled、rejected 三种状态。
+- 会使用 `try/catch`。
+- 知道回调函数可以稍后执行。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 暂停 | 当前 `async` 函数停在 `await` 处，让出控制权 |
+| 恢复 | Promise 完成后，引擎继续执行 `await` 后面的代码 |
+| 顶层 `await` | 直接写在 ESM 模块最外层的 `await` |
+| 异步迭代 | 用 `for await...of` 逐个等待异步产出的值 |
+| 并发池 | 限制同时运行的任务数量，再分批完成全部任务 |
+
 ## `async` 函数总是返回 Promise
 
 ```js
@@ -63,6 +79,48 @@ outside
 ```
 
 `await` 暂停的是当前函数，不会暂停整个进程。其他任务仍可运行。
+
+另一个容易忽略的细节：`async` 函数被调用后会立即同步执行，直到遇到第一个 `await`。它不是“整个函数自动延后”。
+
+```js
+async function run() {
+  console.log("函数开始");
+  await Promise.resolve();
+  console.log("await 之后");
+}
+
+console.log("调用前");
+run();
+console.log("调用后");
+```
+
+输出是：
+
+```text
+调用前
+函数开始
+调用后
+await 之后
+```
+
+时间线可以画成这样：
+
+```mermaid
+sequenceDiagram
+    participant Main as 主流程
+    participant Run as run()
+    participant Micro as 微任务队列
+    Main->>Main: 打印“调用前”
+    Main->>Run: 调用 run()
+    Run->>Run: 打印“函数开始”
+    Run->>Micro: await 注册恢复点
+    Run-->>Main: 暂停并返回 Promise
+    Main->>Main: 打印“调用后”
+    Micro->>Run: 恢复执行
+    Run->>Run: 打印“await 之后”
+```
+
+理解这一点后，读 Pi 的 `async` 方法时要问：调用后立即执行到哪一行？第一次真正让出控制权在哪里？
 
 ## 顺序等待
 
@@ -192,6 +250,29 @@ try {
 }
 ```
 
+### `return await` 与 `return` 的边界
+
+在 `try/catch` 中，常见两种写法：
+
+```js
+async function loadA() {
+  return readConfig();
+}
+
+async function loadB() {
+  try {
+    return await readConfig();
+  } catch (error) {
+    console.error("读取失败", error);
+    throw error;
+  }
+}
+```
+
+`loadA` 会把 `readConfig()` 的 rejection 直接交给调用者。即使把 `return readConfig()` 包在 `try/catch` 里但不加 `await`，`catch` 也不会捕获这个异步 rejection，因为函数在 Promise 完成前已经把那个 Promise 返回了。
+
+`loadB` 在 `try` 中 `await`，所以 rejection 会在当前函数内变成一个抛出的异常，`catch` 才能处理它。需要局部记录日志、转换错误或补充上下文时，`return await` 有明确作用；没有这些需求时，直接返回 Promise 更简洁。
+
 ## 并发中的错误
 
 `Promise.all` 在第一个 rejection 时返回，但其他任务可能继续运行，甚至之后产生未处理的 rejection。
@@ -290,6 +371,14 @@ console.log("end");
 3. 为什么 `forEach(async () => {})` 不能保证等待完成？
 4. `Promise.all` 中一个任务失败后，其他任务一定会停止吗？
 5. 什么情况下应该使用 `for await...of`？
+
+## 练习
+
+1. 给本章的 `run()` 增加 `setTimeout` 和第二个 `await`，先写出预期输出再运行。
+2. 把三个有依赖的异步操作写成顺序版本，再判断第二步是否真的依赖第一步。
+3. 实现 `mapLimit`，用 10 个延迟任务测试并发上限为 3。
+4. 故意让 `loadB` 的 `readConfig()` reject，分别观察 `loadA` 和 `loadB` 的调用者拿到什么。
+5. 用 `for await...of` 读取一个逐条产生数据的异步迭代器，并在第二条后 `break`，观察清理逻辑是否执行。
 
 ## 在 Pi 中继续观察
 

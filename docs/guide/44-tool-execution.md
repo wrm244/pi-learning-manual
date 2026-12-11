@@ -13,6 +13,23 @@
 
 这一章讨论的是低层 Agent 运行时，不涉及 Pi 具体是否启用某个工具。
 
+## 前置知识
+
+- 读完第 41、43 章。
+- 理解 Promise 并发和 `AbortSignal`。
+- 知道工具参数是外部输入。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| preflight | 执行前串行完成的查找、校验和拦截 |
+| 并发执行 | 多个工具同时工作，完成顺序不固定 |
+| 拦截器 | `beforeToolCall` / `afterToolCall` 这类可修改流程的钩子 |
+| `sequential` | 一个工具要求整批按顺序执行的策略 |
+| `terminate` | 本批工具全部要求提前结束时跳过下一轮模型调用 |
+| 清理 | 取消子进程、移除监听器、关闭流等执行后收尾 |
+
 ## 默认是并行，但不是“所有阶段都乱序”
 
 `Agent` 默认 `toolExecution: "parallel"`。它的完整语义是：
@@ -432,6 +449,14 @@ rg -n "beforeToolCall|afterToolCall|executionMode|terminate|tool_execution_end" 
 5. `afterToolCall` 覆盖 `content` 时怎样保留结构化内容？
 6. 什么条件下 `terminate` 才会跳过下一轮请求？
 7. 工具抛错后模型还能看到什么？
+
+## 练习
+
+1. 构造两个工具：一个立即完成，一个延迟完成，记录 `tool_execution_end` 顺序和最终结果顺序。
+2. 让其中一个工具声明 `executionMode: "sequential"`，确认整批行为改变。
+3. 用 `beforeToolCall` 拦截危险路径，返回 `{ block: true }` 并观察事件。
+4. 用 `afterToolCall` 替换内容，同时保留 `details` 和 `structuredContent`。
+5. 让一个工具在收到 abort 后清理子进程，验证取消不会只停止外层 Promise。
 
 ## 下一章
 

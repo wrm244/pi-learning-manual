@@ -12,6 +12,23 @@
 
 这一章讲“进程启动”，不展开每个子系统的内部实现。后续章节会分别进入 Session、AgentSession、工具和扩展。
 
+## 前置知识
+
+- 读完第 20、21、25、27、34 章。
+- 理解 TTY、stdin/stdout 和 JSONL。
+- 知道 CLI 参数、环境变量和项目 trust 的区别。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 启动模式 | interactive、print、json、rpc 四种输入输出形态 |
+| runtime | 把 Session、设置、工具和扩展组装起来的运行时对象 |
+| TTY | 终端设备，决定是否支持交互式界面 |
+| piped stdin | 通过管道传入的标准输入，不是键盘输入 |
+| trust | 允许加载项目级 settings、扩展和资源 |
+| 启动失败边界 | 参数、认证、迁移、资源加载等阶段的错误归属 |
+
 ## 入口文件
 
 源码：
@@ -342,6 +359,14 @@ flowchart TD
 4. `createAgentSessionRuntime()` 和 `createAgentSession()` 的职责差别是什么？
 5. JSON 模式为什么先写 Session header？
 6. RPC 的 prompt response 为什么不能当作完成通知？
+
+## 练习
+
+1. 用 `pi --print`、`--mode json` 和 `--mode rpc` 各启动一次，记录 stdout 与 stderr 的用途。
+2. 把 stdin 接入一个管道，观察为什么没有 TTY 时默认进入 print。
+3. 在未信任项目里放置 `.pi/settings.json`，确认它是否加载。
+4. 从 `main.ts` 画出“解析参数 → 认证 → 创建 runtime → 选择模式”的顺序。
+5. 故意让启动阶段失败，判断错误属于参数、认证、Session 还是资源加载。
 
 ## 下一章
 

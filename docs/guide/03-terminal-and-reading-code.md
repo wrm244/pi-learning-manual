@@ -413,4 +413,4 @@ setTimeout(() => {
 
 ## 下一章
 
-[第 4 章 第一次写 JavaScript](04-js-first-steps.md) 用完整小程序补齐变量、对象、条件和函数。之后进入 [第 10 章 JavaScript 运行模型](10-js-runtime.md)，解释这些代码在 Node 进程内部按什么顺序执行。
+[第 4 章 第一次写 JavaScript](04-js-first-steps.md) 用完整小程序补齐变量、对象、条件和函数。接着读[第 5 章 先看懂一次 Agent 请求](05-first-agent-request.md)，先用假数据看清 Agent 的消息和工具循环。之后进入[第 10 章 JavaScript 运行模型](10-js-runtime.md)，解释这些代码在 Node 进程内部按什么顺序执行。

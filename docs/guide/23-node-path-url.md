@@ -4,6 +4,23 @@
 
 区分文件系统路径和 URL，掌握 `path.join`、`path.resolve`、`fileURLToPath`、`pathToFileURL`、`URL` 和跨平台路径比较。Pi 需要在源码目录、npm 安装目录和二进制环境之间定位资源，这一章是读启动代码的前置知识。
 
+## 前置知识
+
+- 知道相对路径和绝对路径的区别。
+- 会使用 `import.meta.url`。
+- 理解 URL 的 path、query、hash 三段大致是什么。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 路径分隔符 | POSIX 的 `/` 与 Windows 的 `\` |
+| 规范化 | 去掉 `.`、处理重复分隔符、整理 `..` |
+| 绝对路径 | 从文件系统根开始的完整路径 |
+| `file:` URL | 用 URL 语法表示本地文件位置的字符串 |
+| URL 编码 | 把空格、中文等字符转换成百分号编码 |
+| 符号链接 | 一个路径指向另一个路径的文件系统对象 |
+
 ## 文件路径不是 URL
 
 ```text
@@ -212,6 +229,18 @@ console.log(url.href);
 console.log(fileURLToPath(url));
 ```
 
+### 路径找不到时的排查顺序
+
+初学者遇到 `Cannot find module` 或 `ENOENT`，常常先怀疑“文件真的不存在”。更有效的顺序是：
+
+1. 打印 `process.cwd()`，确认相对路径从哪开始。
+2. 打印 `path.resolve(...)` 后的绝对路径，确认没有拼错目录。
+3. 打印 `import.meta.url` 与 `fileURLToPath(import.meta.url)`，确认模块位置。
+4. 检查文件扩展名、大小写和是否存在空格。
+5. 对存在的路径调用 `realpath`，看是否被符号链接带到别处。
+
+不要先写一堆 `try/catch` 把错误吞掉。先让真实路径显示出来，通常一眼就能发现是 cwd、扩展名还是 URL 编码的问题。
+
 ## 自测
 
 1. `join` 和 `resolve` 的区别是什么？
@@ -219,5 +248,13 @@ console.log(fileURLToPath(url));
 3. URL 编码如何影响文件路径？
 4. 为什么路径安全判断不能只比较字符串？
 5. Pi 为什么集中管理资源路径 helper？
+
+## 练习
+
+1. 比较 `join("/tmp", "a", "..", "b")` 与 `resolve("/tmp", "a", "..", "b")` 的结果。
+2. 把含空格和中文的路径转成 `file:` URL，再转回路径。
+3. 在项目内外各运行一次同一个脚本，观察 `cwd` 和 `import.meta.url` 的差异。
+4. 创建一个符号链接，比较表象路径与 `realpath` 的结果。
+5. 阅读 `packages/coding-agent/src/utils/paths.ts`，说出每个 helper 解决的路径问题。
 
 下一章：[第 24 章 Buffer、编码与二进制](24-node-buffer.md)。

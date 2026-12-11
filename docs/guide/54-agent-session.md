@@ -10,6 +10,23 @@
 - 为什么宿主必须等待 `agent_settled`，而不是 `agent_end`。
 - 重试、Compaction 和队列消息如何插入主流程。
 
+## 前置知识
+
+- 读完第 43、46、48、51、53 章。
+- 理解 Agent、SessionManager 和工具执行各自的职责。
+- 知道 `agent_end` 不是最终空闲信号。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| `AgentSession` | 把 Agent、Session、工具、扩展、压缩和重试编排在一起的长期对象 |
+| `prompt()` | 提交一条新输入并决定是否启动或插入 run |
+| follow-up / steering | 运行末尾追加 / 运行中修正 |
+| 后处理 | run 结束后处理重试、压缩和队列的阶段 |
+| `agent_settled` | 所有自动后续结束后的稳定点 |
+| `dispose()` | 失效扩展上下文、解绑监听并释放资源 |
+
 ## 源码位置
 
 ```text
@@ -312,6 +329,14 @@ try {
 4. `agent_end` 后为什么可能继续出现 `agent_start`？
 5. `abort()` 和 `dispose()` 有什么不同？
 6. 一个 RPC 客户端应在什么事件后结束等待？
+
+## 练习
+
+1. 从 `prompt()` 开始，列出启动一次 run 前的所有校验。
+2. 画出 `agent_end → auto retry / compaction → agent_before_settle → agent_settled` 的路径。
+3. 在 streaming 中同时调用 `steer()` 和 `followUp()`，记录它们的返回值。
+4. 调用 `abort()`，列出它停止的 Agent、重试、压缩和队列工作。
+5. 比较 `abort()` 与 `dispose()`，说明为什么销毁后不能继续使用扩展上下文。
 
 ## 下一章
 

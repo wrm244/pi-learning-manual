@@ -20,6 +20,17 @@
 - 第 19 章：TypeScript 的接口、联合类型与泛型。
 - 第 41、42 章：Tool Calling 和流式事件的概念。
 
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| Provider | 某个模型服务及它的认证、请求格式和流协议实现 |
+| Model | 一个具体模型 ID 及其能力、上下文窗口和 API 类型 |
+| API | Pi 统一的调用接口，例如聊天、图片或分类 |
+| `Context` | 跨 Provider 的公共请求结构，包含消息、工具和配置 |
+| `complete()` | 等待完整结果 |
+| `stream()` | 逐事件产生增量，最后仍要取完整结果 |
+
 ## pi-ai 负责什么
 
 `@earendil-works/pi-ai` 是模型访问层。它负责：
@@ -493,6 +504,14 @@ Agent 应用还要注意：同一次用户请求可能有多次模型调用（�
 4. `agent.state.messages = [...]` 为什么不能恢复 Session 上下文？
 5. `stopReason === "length"` 时，为什么不能继续执行工具调用？
 6. 一个请求的成本应该只统计最后一条 Assistant 消息吗？
+
+## 练习
+
+1. 从 `packages/ai/src/types.ts` 抄出四种消息和 `StopReason`，标注每个字段属于谁。
+2. 选一个 Provider，追踪一次 `stream()` 从请求到文本 delta 的路径。
+3. 用 faux provider 构造一段包含 Tool Call 的流，确认参数增量不能提前执行。
+4. 查询模型目录中一个模型的上下文窗口和最大输出，解释两者如何影响预算。
+5. 追踪认证解析：环境变量、凭据存储和 OAuth 分别在哪个阶段生效。
 
 ## 下一章
 

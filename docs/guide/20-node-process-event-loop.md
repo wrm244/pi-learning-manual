@@ -4,6 +4,23 @@
 
 理解 Node.js 进程、事件循环、宏任务、微任务、`process.nextTick`、I/O 回调和退出条件。学完后，你能解释为什么一个 `await` 之后的日志会晚于同步日志，也能判断服务为什么没有退出。
 
+## 前置知识
+
+- 读完第 10 章，知道调用栈和微任务队列。
+- 会写 `async` 函数并使用 `await`。
+- 能在终端运行 `node 文件名.mjs`。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 进程 | 操作系统分配内存和权限的独立运行实例 |
+| libuv | Node 用来处理异步 I/O、线程池和事件循环的底层库 |
+| 回调队列 | 等待事件循环取出来执行的函数队列 |
+| 微任务 | 当前回调结束后优先清空的 Promise / `queueMicrotask` 任务 |
+| `nextTick` | Node 在微任务之前安排的一类高优先级回调队列 |
+| ref | 让事件循环保持存活的一项资源引用，例如定时器或打开的 socket |
+
 ## Node 不是“多线程 JavaScript”
 
 一个 Node 进程通常只有一个 JavaScript 主线程：
@@ -276,6 +293,14 @@ node /tmp/event-loop.mjs
 3. 为什么 `setTimeout(0)` 和 `setImmediate` 的顺序不应被依赖？
 4. Node 进程为什么可能迟迟不退出？
 5. `process.exit()` 与设置 `process.exitCode` 有什么区别？
+
+## 练习
+
+1. 在实验脚本中加入一个未清除的 `setInterval`，观察进程为什么不退出，再用 `clearInterval` 修复。
+2. 把 `process.nextTick` 和 `Promise.then` 各嵌套两层，预测输出顺序后运行。
+3. 写一个同步阻塞 1 秒的循环，同时启动一个 `setTimeout`，观察定时器回调被推迟。
+4. 用 `process.on("SIGINT", ...)` 捕获 Ctrl+C，打印一条消息后再退出。
+5. 解释“Node 是单线程”和“Node 进程里仍然有线程池”为什么不矛盾。
 
 ## 在 Pi 中继续观察
 

@@ -20,6 +20,17 @@
 
 建议先读第 16、20、25、27、28、42、54、57 章。尤其是 JSONL、Stream、AbortSignal 和 `agent_settled`。
 
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| SDK | 在同一进程内直接调用 TypeScript API |
+| RPC | 通过 stdin/stdout 交换 JSONL 命令和事件 |
+| JSON 模式 | 子进程只输出 JSONL 事件，不接收交互命令 |
+| framing | 区分一条条协议记录的边界规则 |
+| `disposition` | prompt 命令被接受、排队或处理的结果 |
+| settled | 自动重试、压缩和队列都结束后的完成信号 |
+
 ## 四种接口的定位
 
 | 接口 | 进程边界 | 控制方式 | 适用场景 |

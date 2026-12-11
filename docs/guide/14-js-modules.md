@@ -4,6 +4,23 @@
 
 理解 ES Module 的导入导出、模块缓存、文件扩展名、顶层 `await`、循环依赖和包入口。Pi 是 `"type": "module"` 的 monorepo，读不懂模块关系就无法追踪调用链。
 
+## 前置知识
+
+- 会写函数和对象。
+- 知道相对路径 `./`、`../` 是什么。
+- 能在 Node 中运行一个 `.mjs` 文件。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 模块 | 有自己作用域、可以导出和导入绑定的文件 |
+| 静态导入 | 写在文件顶部的 `import`，加载前就能分析依赖 |
+| 导出绑定 | 模块公开给其他模块读取的名字 |
+| 模块图 | 文件之间谁依赖谁形成的有向图 |
+| 顶层 `await` | 直接写在模块体最外层的 `await` |
+| 再导出 | 一个模块把另一个模块的导出继续暴露出去 |
+
 ## 从两个文件开始
 
 创建目录 `/tmp/pi-modules`：
@@ -58,6 +75,26 @@ node main.js
 - `import` 路径必须带 `./` 或 `../`。
 - 需要文件扩展名 `.js`。
 - default 导出和 named 导出可以同时使用。
+
+这里先建立一个关键直觉：`import` 不是普通函数调用。Node 在执行 `main.js` 的函数体之前，会先解析它依赖的模块，建立模块图，再按依赖顺序执行模块体。
+
+```mermaid
+flowchart LR
+    Main["入口 main.js"] --> Parse["解析 import"]
+    Parse --> Math["加载 math.js"]
+    Math --> Deps["继续加载它自己的依赖"]
+    Deps --> Run["从依赖叶子向入口执行模块体"]
+```
+
+如果把 `math.js` 改成：
+
+```js
+console.log("math loaded");
+
+export const PI = 3.14159;
+```
+
+并在 `main.js` 第一行写 `console.log("main loaded")`，输出会先出现 `math loaded`，再出现 `main loaded`。不是因为 `import` 那一行“调用了”模块，而是 Node 已经先完成了依赖模块的执行。
 
 ## 命名导出与默认导出
 
@@ -213,6 +250,20 @@ import { agentLoop } from "./agent-loop.ts";
 
 保留 `.ts` 扩展名是为了 Node 能直接解析文件。不要随意改成无扩展名导入。
 
+## 从报错判断模块问题
+
+模块错误通常有固定形状。先判断是哪一层：
+
+| 报错或现象 | 常见原因 | 先检查什么 |
+|---|---|---|
+| `Cannot use import statement outside a module` | Node 把 `.js` 当成 CommonJS | `package.json` 的 `"type": "module"`，或改用 `.mjs` |
+| `ERR_MODULE_NOT_FOUND` | 路径不对，或漏了扩展名 | `./`、`../`、文件名和 `.js` / `.ts` |
+| `Directory import ... is not supported` | `import` 只写到目录 | 改成具体入口文件，或使用包的 `exports` |
+| `ERR_PACKAGE_PATH_NOT_EXPORTED` | 包存在，但子路径没有公开 | 查看该包的 `package.json` `exports` |
+| `Cannot access ... before initialization` | 循环依赖或读取了尚未初始化的绑定 | 画出模块图，检查读取顺序与循环依赖 |
+
+读模块错误的顺序是：先看错误码，再看是相对路径还是包名，最后检查文件是否真的执行和导出了预期名字。
+
 ## `package.json` 的模块入口
 
 一个包通常有：
@@ -279,6 +330,14 @@ Pi 的 `coding-agent` 更推荐通过 `src/config.ts` 中的辅助函数定位�
 4. 顶层 `await` 有什么风险？
 5. 循环依赖为什么可能读到未初始化值？
 6. `import type` 与普通 `import` 有什么区别？
+
+## 练习
+
+1. 建三个文件 `app.js`、`math.js`、`config.js`，在模块体各写一条日志，先预测输出顺序再运行。
+2. 把 `main.js` 的扩展名去掉，观察 Node 的报错，再把扩展名补回来。
+3. 创建一个没有默认导出的模块，却用默认导入读取它，观察报错信息。
+4. 写一个 `index.js`，只负责重新导出 `math.js` 的两个函数。
+5. 故意制造一个循环依赖，用日志判断哪个模块先执行、哪个绑定还未初始化。
 
 ## 下一章
 

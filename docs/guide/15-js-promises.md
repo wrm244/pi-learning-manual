@@ -4,6 +4,23 @@
 
 理解 Promise 的状态、执行顺序、链式调用、错误传播和并发组合。Agent 的一次请求往往同时涉及网络流、工具进程、文件读写和用户取消，Promise 是组织这些异步工作的基础。
 
+## 前置知识
+
+- 会定义和调用函数。
+- 知道回调可以稍后执行。
+- 能读懂箭头函数和对象解构。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| executor | `new Promise()` 接收的函数，创建 Promise 时同步执行 |
+| settle | Promise 从 pending 变为 fulfilled 或 rejected |
+| 链式调用 | 用 `.then()`、`.catch()`、`.finally()` 继续处理结果 |
+| 并发 | 多个任务已经启动，等待它们分别完成 |
+| 竞态 | 多个异步任务的结果顺序不确定，可能影响最终状态 |
+| `AggregateError` | `Promise.any` 全部失败时携带多个错误的错误对象 |
+
 ## 从回调到 Promise
 
 回调风格：
@@ -170,6 +187,33 @@ const [readme, pkg] = await Promise.all([
 
 Agent 并行执行多个独立只读工具时，常见这种模式。独立任务并行可以降低总延迟。
 
+Pi 的 `packages/agent/src/agent-loop.ts` 中，准备阶段会把可并行的工具调用收集成函数数组，再用 `Promise.all` 等待：
+
+```ts
+const orderedFinalizedCalls = await Promise.all(
+  finalizedCalls.map((entry) =>
+    typeof entry === "function" ? entry() : Promise.resolve(entry),
+  ),
+);
+```
+
+这段代码的关键不只是“并行”。`Promise.all` 返回的数组仍按输入位置排列，所以后面可以按原始工具调用顺序生成工具结果。即使第二个工具先完成，结果也不会和它的 `toolCallId` 错配。
+
+可以把它画成一张时间线：
+
+```mermaid
+sequenceDiagram
+    participant Loop as Agent Loop
+    participant A as 工具 A（慢）
+    participant B as 工具 B（快）
+    Loop->>A: 启动
+    Loop->>B: 启动
+    B-->>Loop: 先完成
+    A-->>Loop: 后完成
+    Note over Loop: Promise.all 等待全部
+    Loop->>Loop: 结果仍放回 A、B 的原始位置
+```
+
 ## `Promise.allSettled`：等待全部结束
 
 ```js
@@ -306,6 +350,24 @@ for (const item of items) {
 await Promise.all(items.map((item) => save(item)));
 ```
 
+## 读异步代码时先问三件事
+
+看到一段 Promise 或 `await`，不要马上从头逐行猜。先确定三个问题：
+
+1. 这个异步操作的“结果”是什么？是文本、工具结果，还是一个没有返回值的确认？
+2. 失败会从哪里抛出，最近的 `try/catch` 或 `.catch()` 在哪里？
+3. 这里是并发启动，还是等上一个完成后再启动下一个？
+
+| 写法 | 启动时机 | 是否等待上一个 | 结果顺序 |
+|---|---|---|---|
+| `await a(); await b();` | `b` 在 `a` 完成后启动 | 是 | 固定 |
+| `Promise.all([a(), b()])` | 两个都立即启动 | 否 | 按输入数组 |
+| `for ... await a(item)` | 下一轮在上一轮完成后 | 是 | 固定 |
+| `items.map(item => a(item))` | 每个回调被调用时启动 | 否 | 数组顺序固定，完成顺序不固定 |
+| 不 `await` 也不 `.catch()` | 立即启动并脱离当前控制流 | 否 | 无可靠保证 |
+
+最后一种不是“后台任务”的同义词。未处理的 rejection 可能触发进程级错误，资源也可能在调用者以为结束时仍在运行。
+
 ## 实验：观察并发完成顺序
 
 创建 `/tmp/promise-order.mjs`：
@@ -345,6 +407,13 @@ node /tmp/promise-order.mjs
 3. `Promise.all` 的结果顺序按什么决定？
 4. `Promise.all` 有一个失败时，其他任务会自动取消吗？
 5. `Promise.any` 与 `Promise.race` 的区别是什么？
+
+## 练习
+
+1. 写三个延迟函数，让完成时间分别为 300、100、200 毫秒，比较 `Promise.all` 的输出顺序和日志时间。
+2. 把 `Promise.all` 中的一个任务改为 reject，观察另一个任务是否真的停止。
+3. 写一个 `withTimeout(task, ms)`，超时后拒绝，但说明它不能强制停止原任务。
+4. 把本章的回调风格示例依次改写成 `.then()` 和 `async/await` 两种版本。
 
 ## 在 Pi 中继续观察
 

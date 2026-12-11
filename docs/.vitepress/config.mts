@@ -80,7 +80,8 @@ export default defineConfig({
             { text: "仓库地图", link: guide("01-project-map") },
             { text: "开发环境", link: guide("02-dev-environment") },
             { text: "终端与读代码", link: guide("03-terminal-and-reading-code") },
-            { text: "第一次写 JavaScript", link: guide("04-js-first-steps") }
+            { text: "第一次写 JavaScript", link: guide("04-js-first-steps") },
+            { text: "先看懂 Agent", link: guide("05-first-agent-request") }
           ]
         },
         {

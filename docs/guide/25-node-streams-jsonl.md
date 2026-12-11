@@ -4,6 +4,23 @@
 
 理解可读流、可写流、背压、行解析和 JSONL。Pi 的 RPC、JSON 输出和 Session 文件都以 JSONL 为基础，模型流式输出也以事件流形式传回。
 
+## 前置知识
+
+- 会使用 `async/await` 和 `for await...of`。
+- 理解 Buffer 与 UTF-8 分块可能切断多字节字符。
+- 知道 JSON 对象如何序列化和解析。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 流 | 按块产生或消费数据的抽象，不要求一次拿到全部内容 |
+| chunk | 流的一次数据块，边界与业务记录边界无关 |
+| 背压 | 下游消费不过来时，向上游施加的减速信号 |
+| `pipeline` | 把多个流串联并统一传播错误和关闭事件的 API |
+| JSONL | 每行一个独立 JSON 值的文本格式 |
+| 帧 | 协议中的一个完整记录，例如一行 RPC 命令或事件 |
+
 ## 为什么不能一次读完整文件
 
 ```js
@@ -168,6 +185,38 @@ JSONL 是“每行一个完整 JSON 对象”：
 - 不适合一次性随机访问整个文档结构。
 - 如果字符串里包含真实换行，必须由 JSON 转义，不能裸写。
 
+### chunk 边界不是行边界
+
+最关键的直觉是：网络或文件给你的 chunk 可能在任何位置断开。
+
+```text
+chunk 1: {"type":"te
+chunk 2: xt","delta":"hel
+chunk 3: lo"}\n{"type":"done"}\n
+```
+
+只有把 chunk 拼起来并找到 `\n`，才能得到两条完整记录：
+
+```text
+{"type":"text","delta":"hello"}
+{"type":"done"}
+```
+
+如果每收到一个 chunk 就 `JSON.parse`，前两次都会失败。正确处理是维护 `pending` 缓冲，循环取出所有完整行，最后一行留到下一次。
+
+```mermaid
+flowchart LR
+    C1["chunk 1"] --> B["pending 缓冲区"]
+    C2["chunk 2"] --> B
+    C3["chunk 3"] --> B
+    B --> Find{"找到 LF?"}
+    Find -->|是| Emit["取出一整行并解析"]
+    Emit --> Find
+    Find -->|否| Keep["保留剩余部分"]
+```
+
+还要区分“流结束”和“最后一行结束”。文件末尾可以没有换行，所以流结束后要检查 `pending` 是否还有内容。
+
 ## 解析坏行
 
 ```js
@@ -266,6 +315,14 @@ for await (const line of lines) {
 3. `readline` 为什么不适合严格 JSONL 协议？
 4. JSONL 的坏行应该如何处理？
 5. 流式 delta 与最终 message 有什么不同？
+
+## 练习
+
+1. 写一个 `splitLines(stream)`，只按 LF 拆分，并记录每行长度。
+2. 构造一个 JSON 字符串跨两个 chunk 的读取场景，先复现解析失败，再修复。
+3. 用 `pipeline` 把一个可读流写入文件，故意让中间转换器抛错，观察错误如何传播。
+4. 给 JSONL 解析器加单行最大长度限制，超过时返回稳定的错误事件。
+5. 比较 `readline` 和手动按 LF 拆分对 `U+2028` 的处理差异。
 
 ## 在 Pi 中继续观察
 

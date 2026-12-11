@@ -12,6 +12,23 @@
 
 这是把“聊天界面”与“Agent 运行时”连接起来的一章。
 
+## 前置知识
+
+- 读完第 16、28、43 章。
+- 理解队列和 `AbortController`。
+- 知道一次 run 结束不等于所有后台工作结束。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| steering | 在 Agent 运行中插入方向修正，影响下一步决策 |
+| follow-up | 在 Agent 本要结束时追加的后续任务 |
+| 队列 | 暂时保存输入、等待合适注入点的结构 |
+| `handled` | 输入已被当前流程消费或处理 |
+| `queued` | 输入已接收，等待下一轮或下一次运行 |
+| settled | 当前 run、重试、压缩和队列都处理完后的稳定状态 |
+
 ## 三种输入时机
 
 用户消息可能出现在三个时刻：
@@ -359,6 +376,14 @@ rg -n "agent_settled|agent_before_settle|streamingBehavior|one-at-a-time" packag
 5. `agent_end` 与 `agent_settled` 各代表什么？
 6. `abort()` 后还需要等待什么？
 7. 为什么 `agent_before_settle` 不能无条件继续？
+
+## 练习
+
+1. 在 Agent streaming 时分别调用 `steer()` 和 `followUp()`，记录两者注入的 turn。
+2. 模拟同一 tick 两次 `prompt()`，验证第二次为什么不能启动并行 run。
+3. 在工具执行中发送中止，比较 `abort()`、steering 和队列清理的效果。
+4. 画出 `agent_end → 重试/压缩 → agent_before_settle → agent_settled` 的边界。
+5. 为 UI 设计“正在停止”状态，说明为什么不能收到 `agent_end` 就恢复输入框。
 
 ## 下一章
 

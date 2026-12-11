@@ -10,6 +10,23 @@
 - `prepareRequest`、`prepareNextTurn`、`finishTurn` 分别插在哪里。
 - 为什么 `agent_end` 不等于整个会话已经空闲。
 
+## 前置知识
+
+- 读完第 40、41、42 章。
+- 能区分完整消息和流式增量。
+- 知道工具结果必须回填给下一次模型请求。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| run | 从 `agent_start` 到 `agent_end` 的一次低层执行 |
+| turn | run 中一轮“模型回复 + 工具结果”的推进 |
+| hook | 在固定位置插入的上下文转换或调度函数 |
+| preflight | 工具执行前的查找、参数校验和拦截 |
+| finish | 根据本轮结果决定结束、继续还是保持默认调度 |
+| settled | Pi 层确认重试、压缩和队列都处理完的最终空闲边界 |
+
 ## 三个层次
 
 先区分三个容易混在一起的对象：
@@ -410,6 +427,14 @@ rg -n "prepareNextTurn|prepareRequest|finishTurn|agent_end|tool_execution_start"
 4. `finishTurn` 的三个返回路径分别如何影响调度？
 5. 工具完成顺序和历史结果顺序为什么可能不同？
 6. 为什么 Pi 不能只依赖 `agent_end` 判断任务完成？
+
+## 练习
+
+1. 用伪事件记录器手写一次包含文本、两个 Tool Call 和两个 Tool Result 的事件序列。
+2. 在序列中标注每条用户消息、assistant 消息和 toolResult 的 `message_start` / `message_end`。
+3. 给 `finishTurn` 设计三种返回值，分别预测下一轮是否继续。
+4. 把“工具完成顺序”和“工具结果消息顺序”画成两条不同的时间线。
+5. 阅读 `agentLoop()`，找出 `agent_end` 之后仍可能继续工作的 Pi 层逻辑。
 
 ## 下一章
 
