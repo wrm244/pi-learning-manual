@@ -115,18 +115,22 @@ summary:focus-visible {
 }
 
 .VPNavBarAppearance .VPSwitchAppearance {
-  border: 1px solid var(--vp-c-divider);
+  border-color: transparent;
 }
 
 .DocSearch-Button {
-  border: 1px solid var(--vp-c-divider);
+  border: 0;
   border-radius: 2px;
   background: color-mix(in srgb, var(--vp-c-bg-alt) 80%, transparent);
 }
 
 .DocSearch-Button:hover {
-  border-color: var(--vp-c-border);
   background: var(--vp-c-bg-alt);
+}
+
+.DocSearch-Button:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
 }
 
 .VPSidebar {
@@ -434,12 +438,19 @@ summary:focus-visible {
 }
 
 .VPDocFooter .prev-next {
-  border: 1px solid var(--vp-c-divider);
+  border: 0;
+  border-top: 1px solid var(--vp-c-divider);
   border-radius: 0;
 }
 
-.VPDocFooter .prev-next:hover {
-  border-color: var(--vp-c-brand-1);
+.VPDocFooter .pager-link {
+  border: 0;
+  border-radius: 0;
+  padding: 16px 12px 14px;
+}
+
+.VPDocFooter .pager-link:hover {
+  background: color-mix(in srgb, var(--vp-c-bg-alt) 62%, transparent);
 }
 
 .VPFooter {
@@ -456,6 +467,14 @@ summary:focus-visible {
 @media (max-width: 640px) {
   .VPDoc .content-container {
     padding-inline: 20px;
+  }
+
+  .VPDocFooter .prev-next {
+    grid-row-gap: 0;
+  }
+
+  .VPDocFooter .pager + .pager {
+    border-top: 1px solid var(--vp-c-divider);
   }
 
   .vp-doc h1 {
