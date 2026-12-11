@@ -437,6 +437,49 @@ function rename(message) {
 6. 函数没有 `return` 时结果是什么？
 7. 为什么函数修改传入对象可能影响调用者？
 
-## 下一章
+### 参考答案
 
+::: details 第 1 题 · const 与 let 的绑定差别
+`const` 表示这个绑定不能再指向另一个值，`let` 表示之后可以重新赋值。`let messageCount = 0; messageCount = messageCount + 1;` 合法；把 `messageCount` 声明成 `const` 再赋值会报错。
+
+`const` 不等于对象不可修改：`const message = { ... }; message.text = "读取 README.md"` 仍然可以，因为改的是对象内容，不是绑定本身。默认先用 `const`，确实需要重新赋值时再改成 `let`。
+:::
+
+::: details 第 2 题 · 字符串与数字不可混用
+它们是不同的类型：`"3"` 是 string，`3` 是 number，`typeof` 能区分。混用会让运算结果出乎意料：`"3" + 1` 是字符串拼接，得到 `"31"`；`3 + 1` 才得到 `4`。
+
+更隐蔽的是宽松相等：`0 == ""` 为 `true`，`0 === ""` 为 `false`。来自命令行、文件或 JSON 的值常常是字符串，读入后要显式转换（如 `Number(value)`）并校验，不能直接当数字参与计算。
+:::
+
+::: details 第 3 题 · 数组索引与越界行为
+索引从 `0` 开始，`tools[0]` 是第一个元素，最后一个元素是 `tools[tools.length - 1]`。
+
+越界读取不会抛错，而是返回 `undefined`：`const items = ["a"]; items[10]` 得到 `undefined`。真正的问题在后面——对 `undefined` 取 `.length` 或调用方法才会抛 `TypeError`。所以读数组前先确认索引范围，需要时用可选链加默认值。
+:::
+
+::: details 第 4 题 · 点号与方括号的使用场景
+点号用于固定字段名，可读性好：`message.role`、`request.messages[1].text`。方括号用于字段名来自变量或运行时才知道的情况：`const field = "role"; message[field]`。含空格或特殊字符的键也只能用方括号。
+
+嵌套读取时从左到右拆：先 `request.messages`，再取索引 `1`，最后取 `.text`。这样每一步都能单独打印检查。
+:::
+
+::: details 第 5 题 · 严格相等与宽松相等
+`===` 是严格相等，不做类型转换，类型不同直接为 `false`；`==` 会先做类型转换再比较，所以 `0 == ""` 是 `true`，`0 === ""` 是 `false`。
+
+宽松相等容易产生意外，代码里优先使用 `===` 和 `!==`。只有明确知道两边类型、且确实需要转换语义时才考虑 `==`，并写注释说明原因。
+:::
+
+::: details 第 6 题 · 函数缺省 return 的结果
+返回 `undefined`。`return` 才把结果交给调用者；没有 `return`，或者只写 `return;`，都得到 `undefined`，不是 `null`。
+
+后果常在下游暴露：`const text = format(); text.length` 会抛 `TypeError`。要么让函数明确返回所需的值，要么在调用处给默认值，例如 `text?.length ?? 0`，并用测试固定这个约定。
+:::
+
+::: details 第 7 题 · 对象按引用传递的后果
+因为对象按引用传递：调用者传入的是同一个对象的引用，函数参数拿到的是这份引用，不是副本。`message.role = "assistant"` 改的就是调用者手里的那个对象，所以调用后能看到意外变化。
+
+需要不改原对象时，显式复制字段再改：`return { ...message, role: "assistant" }`。注意浅拷贝只复制第一层，嵌套对象要逐层复制。数组同理：`map` / `filter` 生成新数组，`push` / `sort` 会修改原数组。
+:::
+
+## 下一章
 [第 5 章 先看懂一次 Agent 请求](05-first-agent-request.md) 会先用一个不联网的假模型，把对象、数组、函数和工具结果串成一次完整请求。看懂流程后，再回到[第 10 章 JavaScript 运行模型](10-js-runtime.md)补底层执行顺序。

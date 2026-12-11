@@ -223,6 +223,38 @@ const text = decoder.decode(bytes, { stream: true });
 4. 为什么按任意字节块直接 `toString("utf8")` 可能出错？
 5. 任意二进制数据如何安全放进 JSON？
 
+### 参考答案
+
+::: details 第 1 题 · 字符串长度与字节长度
+不一定相同。JavaScript 字符串按 UTF-16 代码单元计数，字节数取决于编码：`"你好".length` 是 2，而 UTF-8 下是 6 字节，因为每个汉字通常占 3 字节。emoji 更明显，一个字符在字符串里可能占 2 个代码单元、4 个字节。
+
+凡是按字节计算的场景——HTTP 的 `Content-Length`、流控、文件大小、Buffer 分配——都要用 `Buffer.byteLength(text, "utf8")`，不能拿 `text.length` 代替。
+:::
+
+::: details 第 2 题 · allocUnsafe 与 alloc
+`Buffer.alloc(8)` 分配 8 字节并把内容清零；`Buffer.allocUnsafe(8)` 只分配内存，不保证初始内容为零，里面可能残留之前用过的数据。
+
+`allocUnsafe` 更快，因为它跳过了清零，Node 的小 Buffer 内存池也依赖这一点。代价是使用前必须把每个字节都写满，否则会把残留内容当成数据读出去。不确定时就用 `alloc`。
+:::
+
+::: details 第 3 题 · subarray 是否共享内存
+会共享。`subarray` 返回的是视图，不复制底层内存，`part[0] = ...` 会直接改到 `source` 身上。
+
+这带来零拷贝的好处，也带来别名风险：把 subarray 传给别的模块后，对方修改会影响原始 Buffer，而原始 Buffer 又可能被别处持有。需要独立的快照时用 `Buffer.from(part)` 显式复制。
+:::
+
+::: details 第 4 题 · 按块解码为什么会出错
+流的 chunk 边界由底层 I/O 决定，可能正好落在多字节字符中间。一个 UTF-8 汉字被切成两半后，单独解码两块都得不到合法字符，`toString("utf8")` 只能输出替换字符 `�`，而且信息已经丢失。
+
+解决办法是让解码器跨块保存状态：`StringDecoder` 会把不完整的多字节序列留到下一块，`end()` 时再冲刷；Web Streams 场景用 `TextDecoder` 的 `{ stream: true }`。同一路数据流里只选一种，不要混用。
+:::
+
+::: details 第 5 题 · 二进制如何放进 JSON
+显式转成 base64 字符串，接收端用 `Buffer.from(encoded, "base64")` 还原。base64 是纯文本，任何 JSON 实现都能无损传输。
+
+`JSON.stringify(buffer)` 得到的 `{"type":"Buffer","data":[...]}` 只是 Node 的 `Buffer.toJSON()` 表示，不是通用协议，别的语言不会自动还原。Pi 的图片内容因此使用明确的 base64 字段加 MIME 类型，而不是把 Buffer 直接塞进 JSON。
+:::
+
 ## 练习
 
 1. 把 `"你好"`、emoji 和普通英文分别编码为 Buffer，比较字符串长度与字节长度。

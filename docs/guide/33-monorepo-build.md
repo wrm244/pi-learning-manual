@@ -260,6 +260,49 @@ for (const dir of ["packages","apps"]) {
 4. 什么时候可以直接导入另一个包的 `src`？为什么通常不应该？
 5. 修改基础类型后，如何判断影响范围？
 
+
+### 参考答案
+
+::: details 第 1 题 · 为什么必须按拓扑顺序构建
+因为包之间通过**已构建的产物**解析依赖，而不是源码。以 `coding-agent` 为例，它的 `tsconfig.build.json` 把 `@earendil-works/pi-agent-core` 指向 `../agent/dist/index.d.ts`；如果先构建 `coding-agent`，`agent` 的 `dist` 还不存在，类型解析直接失败。
+
+根 `build` 字段的实质是一条连续的 `&&` 命令（telemetry → schema → chord/tui → codemode/mcp → ai → durable → env → agent → coding-agent），任一包失败即中止。这个顺序就是拓扑顺序：被依赖者先产出可用入口，依赖者才能构建。因此不能按目录名或字母序随意调整。
+:::
+
+::: details 第 2 题 · 两套 tsconfig 的分工
+两者服务不同场景，并不矛盾：
+
+- 根 `tsconfig.json` 把包名映射到各包的 `src`，让编辑器、`tsc --noEmit` 类型检查和测试能跨包直接看到源码，改一处即可立刻获得反馈。
+- `packages/coding-agent/tsconfig.build.json` 把包名映射到 `../agent/dist/index.d.ts` 等 `dist` 产物，因为发布后 `coding-agent` 依赖的是**已发布的 agent 包**，不是仓库里的 `src`。
+
+用 `dist` 做构建解析，等于在构建期就验证真实发布边界：如果某个符号只存在于 `src` 而未从 `index.ts` 导出，构建就会暴露出来，而不是等到发版后才炸。
+:::
+
+::: details 第 3 题 · check 与 build 的产物差异
+`npm run check` 做的是格式检查、依赖检查、导入图检查、安装锁检查，以及 `tsc --noEmit`。`--noEmit` 的含义是只做类型分析、不写任何文件，所以不会生成 `dist/`。
+
+`npm run build` 才调用各包的构建脚本，产出 `dist/*.js` 与 `dist/*.d.ts`，供其他包解析和发布使用。
+
+两者不可互相替代：类型检查通过不代表运行正确，构建成功也不代表类型边界干净。推荐顺序是先 `check`，需要跑已构建产物时再 `build`，最后跑相关测试。
+:::
+
+::: details 第 4 题 · 能否跨包导入 src
+只有一种情况可以：你在**读代码**，顺着 `src/index.ts` 的导入链追踪实现。运行时和构建期都不应该跨包导入 `src`。
+
+原因是包边界靠 `package.json` 的 `main`/`types`/`exports` 定义，公开入口才是承诺的 API。直接写 `../../agent/src/agent.ts` 会绕过 `exports` 声明，导致：依赖方向无法检查、循环依赖无法在构建顺序上暴露、发布后目标文件根本不存在，以及内部实现被外部锁死无法重构。需要新能力时，应在被依赖包的 `src/index.ts` 导出，或新增明确的 `exports` 子路径。
+:::
+
+::: details 第 5 题 · 评估一次类型改动的影响面
+以修改 `packages/ai/src/types.ts` 的 `Usage` 为例，按依赖方向逐层外扩：
+
+- `ai` 自身的测试与构建；
+- 导入 `Usage` 的 `agent`；
+- 依赖 `agent` 的 `coding-agent`；
+- 使用 `coding-agent` 的 `p2`、`p4` 或示例。
+
+定位手段是 `rg -n "Usage" packages/*/src`，而不是凭目录猜测。`tsc --noEmit` 能抓出签名不兼容的调用点，但字段语义变化、序列化格式变化属于运行时行为，必须补测试。重新构建时按根 `build` 的拓扑顺序进行，避免下游读到旧 `dist`。
+:::
+
 ## 练习
 
 1. 按根构建命令顺序，画出 `packages/agent` 依赖的包及其前后关系。

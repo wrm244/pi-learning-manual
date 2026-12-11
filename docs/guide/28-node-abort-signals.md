@@ -274,6 +274,38 @@ try {
 4. 为什么 `finally` 中要移除 SIGINT 监听器？
 5. 长期 Signal 上的监听器如何避免泄漏？
 
+### 参考答案
+
+::: details 第 1 题 · Controller 与 Signal 的分工
+`AbortController` 是发出取消的一方，调用 `abort(reason)`；`AbortSignal` 是它暴露的只读观察对象，携带 `aborted` 和 `reason`，可以传给多个下游。
+
+Controller 只有一个，Signal 可以分发给 `fetch`、`readFile`、子进程和 Agent run。真正让工作停止的不是 `abort()` 这一行，而是每个下游都检查并响应同一个 Signal。
+:::
+
+::: details 第 2 题 · 取消必须端到端
+如果函数接受 `signal` 却不传给底层的 `readFile`、`fetch` 或子进程，调用方会误以为可以取消，实际底层仍在运行、句柄没有释放，取消就停在中间层失效。
+
+所以 `loadSession(path, signal)` 这类包装函数要把 `signal` 原样传进 `readFile`；长时间计算要在安全点检查 `signal?.aborted` 并抛出 `signal.reason`。任何一层丢失 Signal，整条链都不可取消。
+:::
+
+::: details 第 3 题 · 取消不等于回滚
+不会。`abort()` 的含义是“停止继续工作”，它不撤销已经发生的事：文件可能写了一半，外部命令可能已经执行，模型请求可能已经计费，数据库可能已经提交。
+
+需要一致性时必须另行设计幂等、事务、补偿或明确的状态机，不能假设取消会自动恢复原状。
+:::
+
+::: details 第 4 题 · 移除 SIGINT 监听器
+登录流程用 `process.on("SIGINT", interrupt)` 把 Ctrl+C 映射为 `controller.abort()`。不移除的话，每次登录都新增一个监听器，长期运行的进程里会不断累积；已结束的流程也可能被后续无关的 SIGINT 再次触发。
+
+放进 `finally` 能保证成功、失败、取消三条路径都执行移除；同时不直接 `process.exit()`，让清理有机会跑完。
+:::
+
+::: details 第 5 题 · 长期 Signal 的监听器泄漏
+`{ once: true }` 只保证触发后自动移除，不保证任务正常完成时移除。因此每次请求都往长期 Signal 上加监听器、却只在 abort 时清理，监听器会随请求数增长。
+
+要同时处理成功、失败和取消三条路径：把 `removeEventListener` 放在 `finally`，或让监听器挂在请求自己的短生命周期 Controller 上，而不是共享的长期 Signal。
+:::
+
 ## 练习
 
 1. 实现 `delay(ms, signal)`，分别在开始前、等待中取消，确认 Promise 的 rejection reason。

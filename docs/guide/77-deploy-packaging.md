@@ -694,6 +694,49 @@ curl -i http://127.0.0.1:3000/health/live
 5. 一个 SSE 应用本地正常、线上只在一分钟后一次出现所有事件，最可能检查哪些代理设置？
 6. 为一项服务写出部署检查表，至少覆盖密钥、权限、健康检查、日志和回滚。
 
+### 参考答案
+
+::: details 第 1 题 · 三个包字段的职责
+`bin` 决定安装后生成哪个命令：`"pi": "dist/bundle/cli.js"` 让 npm 创建 `node_modules/.bin/pi`。所以只构建了 `dist/cli.js` 而没有 bundle 时，命令入口可能根本不存在。
+
+`exports` 决定包被 `import` 时哪些子路径可解析、用哪个文件，例如 `.` 解析到 `dist/index.js`、`./rpc-entry` 解析到 RPC bundle；未列出的内部路径不应被外部依赖导入。`files` 是 `npm pack` 的发布白名单，决定 tarball 里有什么。
+
+三者互不替代：入口写对但 `files` 漏了 `dist`，安装后照样找不到文件；文件在本地存在，也不代表会进入发布包。
+:::
+
+::: details 第 2 题 · 构建顺序与产物依赖
+仓库是 npm workspaces monorepo，下游包构建时要读取上游的 `dist/` 和 `.d.ts`。顺序固定为 telemetry → schema → chord → tui → codemode → mcp → ai → durable → env → agent → coding-agent。
+
+如果 `coding-agent` 在 `agent` 的 `dist/` 出现之前打包，TypeScript 或 esbuild 可能读到旧产物，甚至直接报找不到模块。乱序的失败还会伪装成“源码有错”，所以要先定位是构建、打包还是运行阶段的问题，再改东西。
+:::
+
+::: details 第 3 题 · 存活与就绪检查的分工
+liveness 只回答“进程是否还活着”：快速、低成本、不检查外部依赖。readiness 回答“现在能否接收业务流量”：可以检查必需配置、数据库连接、迁移状态和必要的外部服务，未就绪返回 503。
+
+不能相同，因为 liveness 一旦依赖数据库，数据库短暂变慢就会让编排系统反复重启本来健康的进程，形成重启风暴；而 readiness 失败只需要暂时摘掉流量，不必杀掉进程。
+:::
+
+::: details 第 4 题 · SIGTERM 优雅退出时序
+收到 `SIGTERM` → `shuttingDown = true` → `server.close()` 停止接收新连接 → readiness 返回 503 → 等待在途请求和任务完成（超时则取消）→ 关闭数据库、子进程和文件句柄 → `exit 0`。同时用 `force` 定时器兜底，`unref()` 后它不会自己阻止进程退出。
+
+直接 `process.exit(0)` 会截断正在写的响应和文件。容器里用 exec form（`CMD ["node", "dist/server.js"]`）让 Node 成为主进程，信号处理才可预测。
+:::
+
+::: details 第 5 题 · SSE 代理缓冲排查
+事件在约一分钟后一次性到达，说明被攒在代理里。依次检查：`proxy_buffering off`、响应头 `x-accel-buffering: no`、`cache-control: no-cache, no-transform`、是否启用了会攒块的 gzip 压缩、CDN 是否缓存了流、空闲超时是否断开了长连接（应配合 heartbeat）。还要确认应用调用了 `flushHeaders()`。
+
+验证方法是 `curl -N` 直连应用看是否逐条到达，再经代理对比，即可定位是哪一层在缓冲。
+:::
+
+::: details 第 6 题 · 部署前检查清单
+- 密钥：不入镜像层、仓库和日志，用平台 secret 注入；`.env` 只用于本地。
+- 权限：非 root 运行，代码目录只读，数据目录最小读写，临时目录可写且限额。
+- 健康检查：liveness 与 readiness 分开，readiness 覆盖数据库与迁移状态。
+- 日志：结构化写 stdout，不打印请求体、token 和 cookie。
+- 回滚：固定 npm 版本或镜像 digest，并能同时回滚配置、schema 和 Session 格式。
+- 启动自检失败以非零状态退出，不带着半可用状态接流量。
+:::
+
 ## 下一章
 
 下一部分进入实战：先不依赖真实模型，用可预测的 fake model 写出一个最小 Agent Loop。

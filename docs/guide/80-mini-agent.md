@@ -382,6 +382,44 @@ if (shouldTerminate) {
 5. 只有部分工具声明终止时，为什么不能提前结束？
 6. 最小循环接入真实 Provider 前，至少还要补哪些安全边界？
 
+### 参考答案
+
+::: details 第 1 题 · 调用与结果必须配对
+assistant 消息里的 `toolCall` 带 `id`，toolResult 用 `toolCallId` 指回它。两者成对出现，历史才是一段可重放的完整对话：下一次请求把整段 messages 发给模型，模型才能确认“我发起的调用确实执行过、返回了什么”。
+
+漏掉 assistant 侧，toolResult 就成了没有来源的孤儿消息，很多 Provider 会直接拒绝请求；漏掉 toolResult，模型只知道自己发起过调用，看不到结果，无法继续推理或修正。正文的 trace 因此强调两个 push 动作：先 `messages.push(assistant)`，再 `messages.push(toolResult)`。
+:::
+
+::: details 第 2 题 · fake model 的能力边界
+`fakeModel()` 只是按 `messages.at(-1)` 的 role 走分支：最后一条是 `user` 就返回写死的 `count_lines` 调用，是 `toolResult` 就把文本拼成最终回答。它没有采样、没有概率分布、没有工具选择过程，输出完全由代码分支决定。
+
+因此它能证明的是宿主控制流正确——历史如何拼、工具如何执行、结果如何回填、`maxSteps` 如何生效；不能证明模型能力：不能说明真实模型会选择这个工具、能理解自然语言、能自我纠错。换成真实 Provider 时替换的只是“决策来源”，循环结构不变。
+:::
+
+::: details 第 3 题 · 未知工具的处理策略
+默认应回填错误结果：构造 `isError: true` 的 toolResult，文本写 `Unknown tool: does_not_exist`，让模型看到失败原因后改参数或换工具，进程继续跑。正文给出的那段 JSON 就是这个形状。
+
+直接让进程退出只适合无法继续的场景：宿主自身初始化失败、扩展加载失败，或 CLI 里明确要求严格失败。分界线是“错误能否交给模型修正”：工具名拼错、参数 JSON 不合法属于可修正，回填后模型会改参数或换工具；只有程序已经无法继续安全运行时才值得退出。是否允许反复重试由宿主的上层策略决定。
+:::
+
+::: details 第 4 题 · 调用与结果的关联键
+`toolCallId` 是请求与结果之间唯一的关联键。一条 assistant 消息可以同时发起多个 tool call，工具并行执行后完成顺序与声明顺序不同，结果只能靠 id 挂回对应调用，不能靠数组位置或工具名。
+
+它同时解决三件事：写入历史时把结果放到正确位置；UI 和日志把 `tool_start` / `tool_end` 配对显示；重放和恢复时识别哪些调用已有结果。若只按下标关联，B 先完成就会被写到 A 的位置，模型看到的是错配的参数与结果。
+:::
+
+::: details 第 5 题 · 批次终止条件
+Pi 的规则是“同一批次的所有最终结果都为 `terminate: true` 才跳过自动 follow-up 请求”。教学版对应正文里的 `results.length === calls.length && results.every((result) => result.terminate === true)`。
+
+原因是同一条 assistant 消息可能混着最终输出工具和普通查询工具。只要还有一个普通结果没被模型处理，提前结束就等于把它的内容丢掉，模型永远看不到那次执行。所以判断必须是整批 `every`，而不是 `some`，也不能只看第一个结果。
+:::
+
+::: details 第 6 题 · 真实 Provider 的安全边界
+正文结尾的表格列出五块缺口：流式事件（start/delta/end 替代一次性 assistant）、工具发现与 schema 校验加权限钩子、并行 preflight 与 `AbortSignal`、Session 树与上下文投影和 Compaction、重试/取消/`agent_settled` 与资源清理。
+
+停止条件一节还列出必须补的异常面：用户取消、Provider 超时或限流、context 超限、模型返回不存在的工具、参数 JSON 不合法、同一消息内多工具并发、工具输出过大。可落地的顺序是先加 `maxSteps` 与输出截断（防上下文一次耗尽），再把 signal 传到每个异步操作（防取消后仍在跑），最后才是重试与持久化。
+:::
+
 ## 下一章
 
 [第 81 章 给 Pi 写一个自定义工具](81-pi-custom-tool.md) 会把本章的工具概念落到真实 `defineTool()` 和 `pi.registerTool()` API 上。

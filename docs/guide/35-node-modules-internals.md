@@ -349,6 +349,43 @@ file:///.../main.js
 4. 同一包的两份路径为什么会造成单例重复？
 5. ESM 修改磁盘文件后，当前 Node 进程为什么通常不重载？
 
+
+### 参考答案
+
+::: details 第 1 题 · 判定 .js 属于哪种模块系统
+看该文件最近的 `package.json` 的 `type` 字段：
+
+- `"type": "module"`：`.js` 按 ESM 解析。
+- 没有 `type` 或 `"type": "commonjs"`：`.js` 按 CommonJS 解析。
+- `.mjs` 永远是 ESM，`.cjs` 永远是 CommonJS，与 `package.json` 无关。
+
+Pi 根目录是 `type: "module"`，所以仓库里大多数 `.ts` 源码最终按 ESM 语义组织。注意 `.js` 的判断依赖**最近的**那一层 `package.json`，子目录里另放一份就会覆盖外层规则。
+:::
+
+::: details 第 2 题 · 为什么导入写成 .js
+因为 `import` 的说明符是**运行时**要解析的字符串，TS 编译器不会把它改写成 `.ts`。源码里写 `import { helper } from "./helper.js"`，编译后磁盘上正好是 `helper.js`，Node 能直接找到。
+
+如果写成 `./helper.ts`，编译产物里仍是 `./helper.ts`，而那个文件并不存在，运行期就报找不到模块。ESM 要求相对路径和绝对路径都写完整扩展名，不能像 CommonJS 那样省略后靠 `index` 补全。这也是“本地类型检查通过、运行却失败”的常见来源。
+:::
+
+::: details 第 3 题 · exports 的作用
+`exports` 是**包的公开边界声明**，不是装饰。像 `"." → ./dist/index.js`、`"./testing" → ./dist/testing.js` 这样的映射，决定了外部只能导入这两个入口，`demo-pkg/src/internal.js` 会被拒绝。
+
+它带来三个收益：内部文件可以任意重构，只要公开入口不变，引用方无需修改；深层路径不会成为事实 API；同一入口可按条件分发（`types` / `import` / `require`）。没有 `exports` 时 Node 退回 `main`、`module`、`types` 和目录 `index` 规则，这些规则在不同工具间容易产生分歧。
+:::
+
+::: details 第 4 题 · 两份路径导致单例重复
+Node 按**解析后的绝对路径**缓存模块，而不是按包名或内容。`node_modules/foo/dist/index.js` 与 `packages/foo/dist/index.js` 内容可以完全一样，但路径不同，就被当作两个独立模块实例。
+
+后果很具体：单例状态变成两份、事件 emitter 的监听器注册在 A 却在 B 上触发、`instanceof` 判断失败、配置注册表被初始化两次。排查用 `pnpm why foo` 看谁引入了另一份，或在 ESM 中 `createRequire(import.meta.url)` 后 `require.resolve("foo")` 打印真实路径。
+:::
+
+::: details 第 5 题 · 为什么改文件后进程不重载
+因为模块缓存是**路径缓存**：第一次加载后，同一绝对 URL 再次导入会直接复用已有实例，磁盘文件变化不会让 Node 重新求值该模块。ESM 也没有内置热替换机制。
+
+要看到变化只有重启进程：`node --watch`、工具自带的 watcher，或每次启动子进程执行。至于 Pi 的扩展 reload，那是框架层重新加载，不是 Node 对任意模块的自动热更新——理解这一点，才不会把“编辑后行为没变”误判成代码 bug。
+:::
+
 ## 下一章
 
 第 36 章讲输入校验与的错误设计。模块边界决定代码从哪里来，校验边界决定外部数据怎样变成内部可信结构。

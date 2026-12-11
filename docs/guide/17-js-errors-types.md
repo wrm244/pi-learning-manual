@@ -336,6 +336,38 @@ try {
 4. 工具执行为什么要把异常转换成 tool result？
 5. 什么情况下应该让错误继续向上抛出？
 
+### 参考答案
+
+::: details 第 1 题 · typeof null 的历史遗留
+`typeof null` 是 `"object"`，这是早期实现的遗留行为，不能用来判断空值。同理 `typeof` 也无法区分数组和普通对象（都是 `"object"`）。
+
+判断空值要显式比较：`value === null` 判断 null，`value === undefined` 判断 undefined；`value == null` 能同时匹配两者，但大项目中不推荐混用宽松相等。数组用 `Array.isArray`。
+:::
+
+::: details 第 2 题 · catch 的值不可假定
+`throw` 可以抛出任意值：字符串、数字、普通对象。`catch (error)` 拿到的运行时值没有类型保证，直接读 `error.message` 可能得到 `undefined`，也可能在后续逻辑中出错。
+
+安全做法是把参数当作 `unknown`，先 `error instanceof Error` 收窄，否则用 `String(error)`。本章的 `errorMessage(error: unknown)` 就是这个模式；不要写 `catch (error: Error)` 然后直接访问字段。
+:::
+
+::: details 第 3 题 · finally 的清理职责
+`finally` 在成功、失败和提前 `return` 时都会执行，适合关闭文件句柄、释放锁、停止子进程、移除事件监听器。
+
+注意它不改变原值、也不吞掉原错误，除非自己抛错或返回 rejected Promise。不要在 `finally` 里写 `return`，那会覆盖之前的返回值或错误；清理逻辑用 `await` 完成即可。
+:::
+
+::: details 第 4 题 · 工具错误的转换边界
+工具执行是错误边界：单个工具失败不应该让整个 Agent Loop 中断。`catch` 把异常转换成模型可见的 tool result，内容用 `errorMessage(error)`，并标记 `isError: true`。
+
+模型看到失败描述后可以决定重试、换参数或停止；Agent Loop 继续调度下一轮。错误消息是写给模型的稳定描述，不能包含密钥、完整请求体或敏感文件内容。
+:::
+
+::: details 第 5 题 · 何时继续向上抛出
+当前层没有恢复策略，或只能补充上下文时，就让错误继续向上：调用方需要知道失败原因，或需要统一在 CLI、HTTP、工具执行等边界转换。
+
+可以在 `catch` 里包装后重抛，保留原因：`throw new Error(\`无法加载 Session: ${path}\`, { cause: error })`。只有当前层确实能处理（有默认值、能重试、能降级）时才捕获；否则吞掉错误会让问题难以定位。
+:::
+
 ## 练习
 
 1. 运行本章的 `loadSession` 例子，完整读出错误的名称、消息和调用栈。

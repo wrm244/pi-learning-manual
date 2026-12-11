@@ -320,6 +320,38 @@ PI_CODING_AGENT_DIR=/tmp/pi-profile node /tmp/context.mjs
 4. 为什么不建议长期运行的服务调用 `process.chdir()`？
 5. Pi 为什么要求每次读取 `getAgentDir()`，而不是缓存配置路径？
 
+### 参考答案
+
+::: details 第 1 题 · argv 三个固定位置
+`argv[0]` 是 Node 可执行文件的路径，`argv[1]` 是脚本路径，`argv[2]` 是第一个用户参数。因为 Node 自己和脚本各占一个位置，用户参数要从 `process.argv.slice(2)` 开始取。
+
+但 `argv[2]` 不一定是业务参数：CLI 可能在它前面解析全局选项、子命令或 `--` 分隔符。这正是 Pi 在 `packages/coding-agent/src/cli/args.ts` 里集中定义 `Args` 与 `parseArgs()` 的原因，不要用下标猜。
+:::
+
+::: details 第 2 题 · 环境变量的类型
+`process.env` 的值永远是字符串；变量不存在时是 `undefined`，不是空字符串。
+
+所以读取后必须显式转换并校验：`Number(...)` 之后要检查 `Number.isInteger` 和范围，否则 `PORT=abc` 会变成 `NaN` 被静默使用。布尔变量没有统一标准，`"1"`、`"true"` 都有人用，Pi 里的做法是先搜真实的解析函数再跟随，不要自创兼容规则。
+:::
+
+::: details 第 3 题 · cwd 与脚本目录
+`process.cwd()` 是进程的工作目录，由启动目录决定，还会被 `chdir` 改变；脚本目录是文件自己所在的位置。执行 `cd /tmp && node /project/tools/check.mjs` 时 cwd 是 `/tmp`，脚本在 `/project/tools`，两者不同。
+
+相对路径一律按 cwd 解析，因此 `readFile("package.json")` 读的是 `<cwd>/package.json`。要定位脚本旁边的资源，得用 `dirname(fileURLToPath(import.meta.url))` 再加 `join`。
+:::
+
+::: details 第 4 题 · 长期服务为何不能 chdir
+`chdir` 修改的是整个进程的全局状态，之后所有相对路径解析都会跟着变。服务器或长期运行的 Agent 会并发处理多个任务，一个任务切换目录会让其他任务读到错的路径，而且很难复现。
+
+替代方案是把目录当成参数显式传下去：`readFile(join(projectDir, "README.md"))`、`spawn("git", ["status"], { cwd: projectDir })`，让每个调用自带作用域，而不是依赖全局隐式状态。
+:::
+
+::: details 第 5 题 · 为什么不缓存配置目录
+`--agent-dir` 参数可能在进程启动之后才设置环境变量。`getAgentDir()` 每次调用都读取 `process.env[ENV_AGENT_DIR]` 并做 `expandTildePath`，所以设置之后立即生效。
+
+如果在模块加载时就把路径缓存进模块级常量，那一刻读到的还是默认的 `~/.pi/agent`，同一次运行就会混用两个配置目录：一半文件写进新目录、一半写进旧目录。代价只是一次环境变量读取，没有必要冒这个风险。
+:::
+
 ## 练习
 
 1. 打印 `process.argv`，分别以 `node args.mjs`、`node args.mjs a b` 和 `node args.mjs --name=pi` 运行。

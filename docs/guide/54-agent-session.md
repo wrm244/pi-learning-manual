@@ -330,6 +330,44 @@ try {
 5. `abort()` 和 `dispose()` 有什么不同？
 6. 一个 RPC 客户端应在什么事件后结束等待？
 
+### 参考答案
+
+::: details 第 1 题 · 三个对象的职责
+`Agent` 负责发 Provider 请求、执行工具、产生低层事件；`SessionManager` 负责保存追加式消息树并重建当前上下文；`AgentSession` 是编排层，处理输入、steering / follow-up 排队、Compaction、自动重试、扩展和 run 生命周期。
+
+`AgentSession` 持有 Agent、SessionManager、SettingsManager、当前模型与 thinking level、工具集合、扩展运行器、消息队列和压缩/重试状态。它不是聊天记录：历史由 SessionManager 持久化，UI 应通过方法和事件读权威状态，而不是自己复制一份。
+:::
+
+::: details 第 2 题 · 校验后为何再查 streaming
+`prompt()` 是异步的：从“当前不在 streaming”的判断，到校验 model 和 auth，中间可能已经让另一个 prompt 启动了 run。如果校验后直接 `_startRun()`，同一个 tick 里就可能出现两个 run。
+
+因此源码在校验后再次检查 streaming；如果此时已经在运行，就必须带上 `streamingBehavior: "steer"` 或 `"followUp"`，否则拒绝请求，而不是替用户猜是插话还是排队。
+:::
+
+::: details 第 3 题 · steering 与 follow-up 的边界
+steering 在当前 assistant turn 及其触发的工具调用完成之后、下一次模型请求之前进入，适合立即纠正方向、补充任务约束或在下一轮前加入新证据。
+
+follow-up 要等当前 run 的 pending work 完成之后才进入，适合“当前任务做完再做下一件事”，不打断正在执行的工具链。两者返回值都是 `"queued" | "handled"`：`handled` 表示被扩展消费，`queued` 表示进入队列。
+:::
+
+::: details 第 4 题 · agent_end 之后的新 run
+`agent_end` 只表示一个低层 run 结束。之后 `_handlePostAgentRun()` 仍可能处理自动重试、context overflow 恢复、Compaction 后再次请求、steering、follow-up 以及宿主排队的新工作。
+
+只要还有后续，`AgentSession` 会调用 `agent.continue()`，这是新的低层 run，自然再发一次 `agent_start`。所以“`agent_end` 之后又 `agent_start`”是正常编排；只有 `agent_settled` 才表示这些自动后续都处理完，没有新的外部输入时不会继续。
+:::
+
+::: details 第 5 题 · abort 与 dispose
+`abort()` 中止当前 Agent run，同时停止自动重试、Compaction 和 branch summary 等正在进行的工作，并等待 Session 回到 idle。它不销毁 Session，用户还能继续发下一条 prompt，已写入的历史也不会被删除。
+
+`dispose()` 更进一步：中止或清理当前工作，让扩展上下文失效，解绑 agent 事件，移除监听器并释放会话资源。调用后这个 `AgentSession` 不应再使用，SDK 示例通常把 `dispose()` 放在 `finally` 里。
+:::
+
+::: details 第 6 题 · 为什么等 agent_settled
+RPC 客户端应在收到 `agent_settled` 后结束等待。它表示 Pi 已经处理完重试、overflow 恢复、压缩后的再次请求和队列消息，不会在没有新的外部输入时继续工作。
+
+不能用 RPC 的 `prompt` response：它只表示命令被接受或排队，比实际完成早得多。也不能只用 `agent_end`：它只结束一个低层 run，随后还可能因自动后续再次 `agent_start`。提前结束等待会让客户端漏掉后续输出。
+:::
+
 ## 练习
 
 1. 从 `prompt()` 开始，列出启动一次 run 前的所有校验。

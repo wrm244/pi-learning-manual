@@ -412,6 +412,55 @@ rg -n "CURRENT_SESSION_VERSION|interface SessionHeader|type SessionEntry|buildSe
 6. Compaction 和 `context_edit` 都不修改原始记录，它们的区别是什么？
 7. 为什么多个进程不能安全地同时追加同一个 Session？
 
+
+### 参考答案
+
+::: details 第 1 题 · 追加写与随机更新
+Session 的写入模式是“只追加”：一条消息、一次模型切换或一次压缩完成后，就在文件末尾加一行，不需要读回并重写整个文件。JSONL 每行是完整 JSON，天然支持这种写法和流式逐行读取，单行损坏也不会波及其他行，还能直接用 `tail` 等工具检查。
+
+代价是不能随机更新某一条记录、文件会持续增长，并且必须维护 schema 版本与迁移。Pi 用这个代价换取可审计、可恢复和稳定的写入顺序，而不是频繁原地修改 JSON。
+:::
+
+::: details 第 2 题 · Header 不在树里
+Header 是第一行 `{"type":"session",...}`，只包含 Session 级元数据：`version`、`id`、`timestamp`、`cwd` 和可选的 `parentSession`。它没有 entry 的 `id` / `parentId` 字段，也不作为某个节点的父或子参与遍历。
+
+树结构完全由 Header 之后的 entry 通过 `parentId` 建立，`parentId: null` 才是根。若把 Header 当节点，上下文构建和 leaf 回溯都会多出一个无法对应消息的假节点。
+:::
+
+::: details 第 3 题 · 两种 custom 的可见性
+- `custom`：扩展的持久化状态，例如计数器、配置或 UI 状态。**不参与 LLM 上下文**，构建请求时会被丢弃。
+- `custom_message`：扩展注入的消息。**参与 LLM 上下文**，构建时转换为 user 语义；它的 `display` 字段只决定是否在 TUI 中显示。
+
+区分方法看用途：需要模型“知道”的内容写 `custom_message`，只是扩展自己“记住”的内容写 `custom`。把前者写成后者，模型就看不到；把后者写成前者，会白白占用上下文。
+:::
+
+::: details 第 4 题 · `branch()` 只移动指针
+`branch("assistant-A-id")` 不删除任何 entry，它只把当前 `leafId` 指向 A 结果。此后新增 entry 的 `parentId` 指向 A，B 分支的记录仍原样留在文件里，只是不在当前路径上。
+
+这样做保留了从同一检查点尝试不同工具策略、比较两个模型回复、不丢失失败实验的能力，之后还能切回任一分支。它也意味着 Session 文件长度不等于当前上下文长度：文件里有整棵树，模型只看到 leaf 回溯出的那条路径。
+:::
+
+::: details 第 5 题 · leaf 决定可见历史
+上下文构建从当前 leaf 开始，沿 `parentId` 一路向上走到 root，再反转成从旧到新的顺序，然后应用路径上最新的 compaction 和 `context_edit`。存储中每个节点只知道父节点，没有子节点数组，所以从 leaf 回溯是唯一自然的方向。
+
+不在该路径上的兄弟分支从 leaf 不可达，因此不会进入模型消息。UI 若想展示整棵树，需要额外遍历所有 entry；但模型请求只认当前 leaf。
+:::
+
+::: details 第 6 题 · 压缩整段与改写单条
+两者都只改变投影，不改原始记录，但作用单位不同：
+
+- `compaction`：追加一条摘要 entry 和 `firstKeptEntryId`，用摘要替代路径上一整段旧历史，旧 entry 仍在文件中。
+- `context_edit`：针对某一条较早 entry 在模型上下文中的表现，`replacement: null` 表示省略，非空表示替换内容；原 entry 不变。
+
+同一 target 有多个 edit 时，当前分支上最新的一条生效；切回 edit 之前的分支，原内容会重新出现。前者解决“历史太长”，后者解决“某条消息不该按原样给模型看”。
+:::
+
+::: details 第 7 题 · 追加不是跨进程锁
+`appendFileSync` 只保证**进程内**的写入调用按顺序完成，它不是文件锁，也不保证跨进程互斥。两个进程同时追加同一文件时，写入可能交错，破坏“一行一个完整 JSON”的边界，`parentId` 链也会指向彼此的记录，加载器无法得到一致的树。
+
+因此同一个 Session 文件应只有一个写者；需要并发时，让各进程写不同 Session，或由单一进程串行落盘。同步追加也不等于每次 `fsync`，断电和文件系统缓存仍影响极端持久性。
+:::
+
 ## 练习
 
 1. 用 5 条 entry 手画一棵有两条分支的 Session 树，标出 `id`、`parentId` 和 `leafId`。

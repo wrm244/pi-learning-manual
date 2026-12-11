@@ -370,6 +370,32 @@ rg -n "text_delta|toolcall_delta|message_update|AssistantMessageEventStream" pac
 5. 取消流后为什么仍然要等待清理？
 6. 最终持久化应以哪个对象为准？
 
+### 参考答案
+
+::: details 第 1 题 · 两层事件的分层
+不是。`text_delta` 属于 Provider 归一化层 `AssistantMessageEvent`，描述“一条模型回复如何形成”，定义在 `packages/ai/src/types.ts`，由 Provider 适配器把各家 SSE、WebSocket 或 SDK 事件转换而来。`message_update` 属于 Agent 层 `AgentEvent`，描述整个运行过程，内部再携带 `assistantMessageEvent`。混为一谈就会误以为 `toolcall_end` 是工具执行结束，其实它只表示“模型写完了一个工具调用”。
+:::
+
+::: details 第 2 题 · 参数未完整不可执行
+`toolcall_delta` 到达时参数文本可能只是 `{"path":` 这样的片段，不是合法 JSON。只有 `toolcall_end` 或 `done` 之后，工具调用才被视为完整，随后才由 Agent Loop 校验并决定是否执行。提前 `JSON.parse` 会抛错，或拼出半个路径去执行，把增量拼进 shell 更危险。正确策略是流式阶段只展示“正在调用 read”，等完整 `ToolCall` 到手再校验执行。
+:::
+
+::: details 第 3 题 · partial 是共享实时对象
+不能。事件里的 `partial` 是正在构建的助手消息，是共享的实时对象，不是事件时刻的深拷贝，后面的事件会继续修改同一个对象。若把它当历史快照保存，读到的内容会随后续 delta 一起变化，历史就不稳定。常规做法是每个事件到来时重新渲染当前值，在 `message_end` 或 `result()` 时保存最终消息；确实需要逐时刻快照才自己复制，但那会增加分配。
+:::
+
+::: details 第 4 题 · done.reason 的取值
+成功流的 `done` 事件中，`reason` 是 `"stop" | "length" | "toolUse" | "deferred"`，分别是自然结束、达到输出上限、请求工具、Provider 返回稍后可取的延迟结果。失败不走 `done`，而是 `error` 事件，带 `reason: "error" | "aborted"` 和一条 `stopReason` 为 error 或 aborted 的 `AssistantMessage`。所以判断是否正常完成要看事件类型，不能只看有没有内容。
+:::
+
+::: details 第 5 题 · 取消后仍需释放资源
+`abort()` 只发出取消信号，流式请求和工具执行可能仍持有网络连接、文件句柄或子进程。界面若立刻显示“已取消”就返回，后台资源还在，可能继续写文件、占用端口，让上层误判状态。正确做法是把 `AbortSignal` 一路传给 fetch、文件流和子进程，等它们真正结束、事件以 `aborted` 收尾后再算完成；半截文本不能当成功结果。
+:::
+
+::: details 第 6 题 · 以最终消息为准
+以 `done` 或 `error` 事件里的 `message`，或 `stream.result()` 返回的完整 `AssistantMessage` 为准；Agent 层则是 `message_end` 的 `message`。UI 里累加的 `text` 只是显示缓存，可能缺少 thinking 和 toolCall 块，也不含 usage、stopReason 等字段。持久化必须用完整消息，且不要在收到 `done` 后继续等同一流的增量，也不要让迟到事件修改已保存的消息。
+:::
+
 ## 练习
 
 1. 用 `EventStream` 模拟 text、toolcall、done 三类事件，逐个打印。

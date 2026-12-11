@@ -255,6 +255,48 @@ while (count < 100000) {
 4. SSE 慢客户端为什么可能造成内存增长？
 5. 哪些 Agent 事件适合合并或丢弃，哪些不能？
 
+### 参考答案
+
+::: details 第 1 题 · 返回值 false 的语义
+`false` 不是写入失败，而是内部缓冲区已达到 `highWaterMark`，生产者应当暂停，等 `drain` 事件后再继续。它是 Node 把消费者速度反馈给生产者的机制。
+
+忽略返回值会让数据持续堆在内存里，慢客户端最终拖垮进程。正确写法：
+
+```js
+if (!response.write(frame)) {
+  await once(response, "drain");
+}
+```
+:::
+
+::: details 第 2 题 · TCP 分块与行边界
+TCP 只保证字节顺序，不保证一次 `data` 事件正好是一行：一个 JSON 可能被拆到两个 chunk，也可能一个 chunk 里有多行。对每个 chunk 直接 `JSON.parse` 会抛错。
+
+解决办法是用 `readline`（`crlfDelay: Infinity`）按行读取，它内部会处理跨 chunk 的不完整行；或者自己维护一个字符串缓冲区，遇到 `\n` 才切出一条完整消息，剩余部分留在缓冲区等下一次数据。
+:::
+
+::: details 第 3 题 · 错误传递与资源清理
+`pipe` 已经会处理 `drain` 与暂停读取，但错误传播和资源清理要自己写。`pipeline` 在此基础上：任一环节出错时销毁其余流、释放句柄，并把错误作为 rejected Promise 抛出，可以直接 `await`。
+
+```js
+await pipeline(readable, transform, writable);
+```
+
+所以文件复制、日志转发、协议转换应优先用 `pipeline`；手写转发则必须自己处理 `drain`、`error` 和清理。
+:::
+
+::: details 第 4 题 · 慢客户端与内存增长
+SSE 响应是一个长连接 Writable。客户端读得慢时 `write()` 返回 `false`，若继续无条件写入，数据就堆在进程缓冲区，内存随事件数量增长，最终可能耗尽。
+
+解法：检查返回值并等待 `drain`；限制队列长度；合并高频 delta；对持续跟不上的客户端直接断开。客户端断开后还要 `unsubscribe()`，否则 Agent 会继续为不存在的连接生产事件。
+:::
+
+::: details 第 5 题 · 事件合并与丢弃边界
+适合合并：文本 delta（16ms 时间窗口合并，代价是略微延迟）、光标和动画类可丢失的状态更新。适合截断：大工具输出，保留摘要和截断提示。
+
+不能丢：tool call 与 tool result 的对应关系（丢了模型无法继续）、`done` / `error` 和 `agent_settled` 这类终态事件（丢了客户端会卡在“运行中”）。原则是按“丢失后能否恢复语义”分类，而不是按事件大小。
+:::
+
 ## 下一章
 
 第 80 章开始实战：从零实现一个迷你 Agent。前面所有基础会在这里第一次完整合流。

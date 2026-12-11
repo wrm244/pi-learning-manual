@@ -259,6 +259,55 @@ RPC 是长连接。客户端写入命令时要遵守 stdin 背压，读取 stdou
 4. 关闭 stdin 与发送 SIGTERM 分别触发什么行为？
 5. 解释 `message_end`、`agent_end`、`agent_settled` 三个信号的区别。
 
+### 参考答案
+
+::: details 第 1 题 · SDK 与 RPC 的适用场景
+SDK 是同进程 TypeScript API，适合两类场景：自己的 Node.js/Bun 服务里嵌入 Agent，需要自定义 UI 和进程内订阅事件；需要直接操作 `SessionManager`、`AgentSessionRuntime` 做 fork 或切换 Session，避免序列化开销。
+
+RPC 是子进程 JSONL 协议，适合：宿主不是 TypeScript（Python、Go、IDE 插件），以及需要进程隔离——Agent 崩溃或死循环不影响宿主，宿主还能用退出码判断状态并重试。JSON 和 print 只适合单向观察和一次性脚本。
+:::
+
+::: details 第 2 题 · 最小 RPC 客户端
+先订阅再发命令，按 `id` 关联 response，按事件流判断完成：
+
+```ts
+const child = spawn("pi", ["--mode", "rpc", "--no-session"]);
+const send = (cmd: object) => child.stdin.write(JSON.stringify(cmd) + "\n");
+send({ id: "req-1", type: "prompt", message: "审查仓库" });
+
+for await (const line of splitByLF(child.stdout)) {
+  const rec = JSON.parse(line);
+  if (rec.type === "response" && rec.id !== "req-1") continue;
+  if (rec.type === "message_update" && rec.assistantMessageEvent?.type === "text_delta") {
+    process.stdout.write(rec.assistantMessageEvent.delta);
+  }
+  if (rec.type === "agent_settled") break;
+}
+```
+
+按 LF 切分，不要用会把 `U+2028`、`U+2029` 当行分隔符的 `readline`；仓库的 `RpcClient.promptAndWait()` 已封装这个顺序。
+:::
+
+::: details 第 3 题 · handled 为什么不该再等
+`disposition` 描述 prompt 命令的处理结果：`started` 表示已经开始运行，`queued` 表示排在当前工作之后，`handled` 表示输入被扩展消费，根本不会为它启动一次 run。
+
+如果对 `handled` 继续等 `agent_settled`，客户端会一直挂起，直到别的工作碰巧结算，表现为“发送后无响应”。正确做法是看到 `handled` 就结束这次等待，只对 `started` 和 `queued` 继续消费事件。
+:::
+
+::: details 第 4 题 · 关 stdin 与 SIGTERM
+关闭 stdin 是**有序退出**请求：Pi 释放当前 runtime，等待 pending work 完成再退出，尚未落盘的 Session entry 有机会写完。SIGTERM 和 SIGHUP 也走有序关闭；第二次信号则立即退出。
+
+因此客户端应先关 stdin 并给进程时间，超时后再强制终止。直接 kill 会跳过清理，可能丢失持久化记录；同时要处理子进程启动失败、意外退出和超时这几种路径。
+:::
+
+::: details 第 5 题 · 三个完成信号的区别
+`message_end` 是**单条消息**完成，携带权威内容、`stopReason` 和 usage，用来替换流式临时内容。
+
+`agent_end` 是当前 run 的循环结束，但自动重试可能马上开启新 run，压缩、steering / follow-up 队列和扩展任务也可能还在跑。
+
+`agent_settled` 表示“不会自动继续当前工作”，是真正的空闲信号。前端要等到它才恢复输入，否则会在重试开始前错误地显示“已完成”。
+:::
+
 ## 下一章
 
 下一章进入 `Experimental` 的 Durable：把 Agent 的提交、任务和恢复放到持久化执行模型里。

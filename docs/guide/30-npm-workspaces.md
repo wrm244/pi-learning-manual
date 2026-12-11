@@ -286,6 +286,38 @@ npm run build --workspace=@earendil-works/pi-agent-core
 4. 为什么不能从另一个包的 `src/` 直接相对导入？
 5. 锁文件为什么不能手工改？
 
+### 参考答案
+
+::: details 第 1 题 · `private` 与 `workspaces`
+`private: true` 表示根项目不发布到 npm，因为它只是聚合仓库、不是包。`workspaces: ["packages/*", "apps/*"]` 告诉 npm 这些子目录也是包，安装时统一链接到根 `node_modules`，共用一棵依赖树和一份锁文件。
+
+没有 `workspaces`，每个子包只能各自安装、各自锁版本，monorepo 就失去了统一的依赖解析。
+:::
+
+::: details 第 2 题 · 内部依赖也用精确版本
+Pi 要求内部 workspace 依赖写成 `"1.9.1"` 而不是 `"^1.9.1"`，是为了让 CI、发布包和开发环境拿到同一份代码，避免“今天安装 1.9.1、明天变成 1.9.2”的漂移。
+
+开发时 npm 会把本地 workspace 链接进去，并不真的从 registry 下载，但清单里的精确版本仍是发布和构建契约，表达的是确定兼容，而不是范围兼容。
+:::
+
+::: details 第 3 题 · 两种依赖的边界
+`dependencies` 是运行时需要的包，用户安装发布包时会一起安装；`devDependencies` 只在开发、测试、构建时需要，不会随运行时装进用户项目。
+
+判断按代码位置：`src/` 里的运行时代码用 `dependencies`，`test/` 和构建脚本用 `devDependencies`，由宿主提供的框架用 `peerDependencies`。把 devDependency 用在生产代码里，本地能跑、发布后装不上，`check:runtime-deps` 会拦住。
+:::
+
+::: details 第 4 题 · 为什么不跨包导入 `src/`
+`../../agent/src/index.ts` 这种相对导入绕过了包边界和 `exports` 公共 API，让构建顺序失效（对方可能尚未构建），发布后的包路径也不存在。
+
+包之间应通过包名和导出的公共 API 连接，这样类型声明、构建产物和版本契约都成立。需要新能力时应扩展对方的 `exports`，而不是直接读 `src/`。
+:::
+
+::: details 第 5 题 · 锁文件为什么不能手改
+锁文件记录每个依赖的实际版本、下载地址和完整性哈希，“清单 + 锁文件”一起才构成可复现安装。手工修改容易与清单不一致、丢失 integrity，下次 `npm install` 时被覆盖或产生不可信结果。
+
+修改依赖应通过命令重算：`npm install`，或只更新锁文件的 `npm install --package-lock-only --ignore-scripts`。
+:::
+
 ## 练习
 
 1. 画出根 `package.json`、`packages/agent/package.json` 和 `node_modules` 之间的三层关系。

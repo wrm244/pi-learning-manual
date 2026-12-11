@@ -400,6 +400,32 @@ rg -n "interface ToolCall|interface AgentTool|toolCallId" packages/ai/src packag
 5. `content`、`details`、`structuredContent` 分别给谁看？
 6. 为什么 `length` 截断后的工具调用不能执行？
 
+### 参考答案
+
+::: details 第 1 题 · 模型只生成调用数据
+没有。模型只能产生结构化文本：`{ type: "toolCall", id, name, arguments }` 加 `stopReason: "toolUse"`。文件、数据库、网络和命令行操作都发生在宿主进程里。宿主拿到名字、参数 JSON 和调用 ID 后，自己查找工具、校验参数与权限、调用 `execute`，再把结果写成 `toolResult` 回填。模型说“我调用了 read”只是表达意图；不把结果发回去，它下一轮仍看不见文件内容。
+:::
+
+::: details 第 2 题 · toolCallId 关联调用与结果
+一条 assistant 消息可以包含多个 `toolCall`，每个结果都必须一一对应。并发执行时完成顺序可能和模型给出的顺序不同，按数组位置猜配对会错位；`toolCallId` 是唯一稳定的关联键，`toolResult.toolCallId` 必须等于发起它的调用 id。没有它，模型无法判断哪段输出来自哪次调用，持久化历史也无法重放，第 40 章的 `validateTranscript` 正是靠它检查重复调用和孤立结果。
+:::
+
+::: details 第 3 题 · 持久化结果按源顺序
+按 assistant 中 `toolCall` 的原始顺序，而不是完成顺序。Pi 等所有工具结束后生成结果消息，即使快的 B 先发出 `tool_execution_end`，历史里仍是 A、B 的源顺序。这样下一轮模型看到的调用与结果配对稳定，缓存、压缩、测试和 UI 重放都可预测。完成顺序只影响实时反馈，不决定结果在历史中的位置。
+:::
+
+::: details 第 4 题 · 失败必须显式标记
+静默返回空内容会让模型以为工具成功且输出为空，于是基于错误前提继续推理，用户也看不到出了什么问题。正确做法是抛异常（Agent 捕获后生成 `isError: true`），或主动返回 `isError: true` 并在 `content` 写可操作原因，例如 `ENOENT: 文件不存在`。错误结果仍要回填，模型需要知道失败原因才能决定换路径、换工具还是请用户介入。不要返回 `isError: false` 加一句“执行失败”。
+:::
+
+::: details 第 5 题 · content、details 与 structuredContent
+`content` 发给模型，是模型唯一能看到的工具输出，应放必要摘要；`details` 给日志、TUI 和程序使用，不默认发给模型，可以放完整结构化数据；`structuredContent` 给程序化调用者，必须与 `outputSchema` 一致，同样不发给模型。因此常见做法是把大结果的摘要放进 `content`，统计和全文路径放进 `details`，既不让模型读无用日志，也避免挤占上下文。
+:::
+
+::: details 第 6 题 · 截断调用的执行风险
+`stopReason === "length"` 说明生成达到输出上限，工具参数可能只写了一半，`arguments` 可能不完整甚至不是合法 JSON。Pi 的策略是不执行该消息里的任何工具调用，为每个调用生成失败结果，然后继续正常的工具结果与 turn 调度。不做“只执行看起来完整的那个”的选择性执行，因为截断说明整体结构不可靠，半执行会留下难以审计的半状态，参数缺字段的执行风险也太高。
+:::
+
 ## 练习
 
 1. 为 `read` 工具写一个最小 JSON Schema，至少包含路径、可选行范围和必填项。

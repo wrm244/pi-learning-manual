@@ -242,6 +242,38 @@ run 状态应写入持久存储，至少包含：
 4. 取消期间为什么仍可能是 running？
 5. run 状态为什么要持久化？
 
+### 参考答案
+
+::: details 第 1 题 · 为什么需要 settled 边界
+`agent_end` 只是低层 Agent 循环这一次 run 的结束点，不保证产品层没有后续工作：自动重试、compaction、branch summary、steering / follow-up 队列和队列 drain 都可能继续。事件到状态的映射里，`agent_end` 之后状态仍保持 `running`。
+
+如果 UI 把它当完成，会出现“先显示完成、随后又冒出输出”的状态闪烁。产品层应以 `agent_settled` 为边界，它表示没有自动后续工作，这时才把状态置为 `settled`。
+:::
+
+::: details 第 2 题 · 排队与执行中的状态区别
+queued 表示命令已被接受、服务端记录了意图，但可能还在等前一个 run 结束，或在等模型并发额度、compaction 完成、worker 启动。running 表示真正开始执行，以 `agent_start` 为标志。
+
+混淆会带来两个错误：UI 打开取消按钮，但还没有真正可取消的执行；客户端以为模型已经开始产出，却收不到任何事件。正确做法是先返回 `runId` 和 `queued`，再通过事件流观察 `agent_start`。
+:::
+
+::: details 第 3 题 · 工具失败不等于运行失败
+工具失败以 `isError: true` 的 tool result 回填给模型，模型能看到原因，从而换参数、换工具或向用户解释。这是 Agent 可以处理的输入，run 应保持 `running` 继续下一轮。
+
+只有不可恢复的错误才转 `failed`，例如 Provider 认证失败且自动重试全部耗尽。把工具失败直接映射成 run failed，会丢掉模型本可恢复的机会，也让 API 的状态和错误语义失真。
+:::
+
+::: details 第 4 题 · 取消后的收尾阶段
+取消是异步过程：`abort()` 发出后，工具要响应 `AbortSignal`、清理并退出，事件和资源都收尾后状态才置为 `cancelled`。在此之前状态仍是 `running`。
+
+如果立刻标记结束，客户端会认为可以安全提交新 run，而旧工具可能还在后台写文件或占用连接，两个 run 对同一 session 的写入就会竞争。保留 running 才能区分“取消中”和“已取消”。
+:::
+
+::: details 第 5 题 · 状态持久化的理由
+至少持久化 runId、sessionId、status、requestId、createdAt、settledAt、lastEventSequence、failureCode。服务重启或客户端断线后，才能回答“这个 run 到底是什么结局”，并把处于 running 却无法继续的 run 明确标为 failed 或 cancelled，而不是静默丢弃。
+
+`lastEventSequence` 支持事件流恢复，`requestId` 支持幂等重试与追踪。没有这些字段，重启后只能靠猜，UI 显示和审计都会失真。
+:::
+
 ## 下一章
 
 第 79 章讲流处理与背压。它会解释为什么事件生产者和消费者速度不同，以及怎样避免慢客户端拖垮 Agent 服务。

@@ -567,6 +567,44 @@ npm run check
 5. `AbortSignal` 在哪几层可能丢失？
 6. 为什么扩展 gate 不能替代沙箱？
 
+
+### 参考答案
+
+::: details 第 1 题 · `agent_end` 与真正空闲
+`agent_end` 只表示一次低层 Agent run 结束，不代表 Pi 会话已经没有工作。此后仍可能发生自动重试、overflow / threshold compaction、队列中的 steering 与 follow-up、branch summary、扩展注入的消息，其中任何一项都可能再触发一次 `agent_start`。
+
+因此客户端要等 `agent_settled`（中间还有 `agent_before_settle`）。如果看到 `agent_end` 就关闭 SSE 或销毁 Session，后面的事件会全部丢失；正确做法是把 `agent_end` 当成“这一轮跑完了”，把 `agent_settled` 当成“可以收工了”。
+:::
+
+::: details 第 2 题 · RPC stdout 是纯协议通道
+RPC 模式下 stdout 只允许承载 JSONL 协议记录，客户端按行读取并逐条 `JSON.parse`。任何 `console.log("debug")` 都会在协议流里插入一行非 JSON 文本，导致解析报 “Unexpected token”、response 与 event 错位，甚至偶发失败。
+
+诊断信息应写到 stderr，这条通道不参与协议。排查时把 stdout 原样落盘、逐行解析，找到第一条不合法行再回溯来源，重点检查扩展、工具和依赖是否直接 `console.log`。
+:::
+
+::: details 第 3 题 · 先打印 leaf 与 branch
+Session 是追加式树，当前 `leafId` 决定 active branch，恢复后看到的是 leaf 的回溯路径而不是全部 entry。所以恢复异常时先用 `sessionManager.getLeafId()`、`getBranch()`、`getEntries()` 把三者打出来，再谈模型或上下文的问题。
+
+同时要接受几个正常现象：`branch()` 只移动 leaf、不删除历史，旧 entry 留在文件里是对的；`resetLeaf()` 回到第一条消息之前；`createBranchedSession()` 只复制指定路径。先排除这些误解，剩下的才是真 bug。
+:::
+
+::: details 第 4 题 · SSE 被代理卡住的常见原因
+线上卡住而本地正常，通常是中间层在作怪：反向代理缓冲响应、代理压缩 `text/event-stream`、代理 idle timeout 短于心跳间隔、响应头缺 `no-cache`、CDN 不支持长连接。
+
+对应的处理是让响应头明确表达“不要缓冲、不要压缩”，例如 `Cache-Control: no-cache, no-transform` 与 `X-Accel-Buffering: no`，同时定期发送注释心跳、不设置 `Content-Length`、不在事件之间长时间阻塞，并核对代理的超时配置。
+:::
+
+::: details 第 5 题 · `AbortSignal` 的传递链
+取消要生效，`signal` 必须从 Agent 一路传到最底层：`tool execute(signal)` → `client.callTool({ signal })` / `fs.readFile({ signal })` / `fetch({ signal })`，子进程则要显式 `child.kill()`。
+
+任何一层丢掉 `signal`，取消都会失效，表现为“用户已取消，工具还在跑、子进程还在写文件”。排查时依次确认 `execute()` 是否接收 `signal`、有没有继续往下传、catch 里是否吞掉 `AbortError`、abort 之后是否还在写结果。
+:::
+
+::: details 第 6 题 · gate 是策略，不是隔离
+扩展里的权限 gate 只是应用层的“是否允许这次 tool call”判断，它运行在 Pi 进程内，只能在调用前决定“这次是否放行”；一旦代码开始执行，gate 并不提供文件系统、网络或子进程层面的隔离。工具或扩展本身有的访问能力，不会因为经过 gate 而变小。
+
+真正的隔离要靠进程与操作系统的边界（独立子进程、受限用户、容器等）。所以 gate 用来做产品策略和误操作防护，不能当成安全沙箱；两者混为一谈，会让“已经 gate 过”变成虚假的安全感。
+:::
 ## 下一章
 
 下一章给出一张源码阅读地图，按“一次请求的调用链”而不是按目录顺序阅读 Pi。

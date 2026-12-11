@@ -372,6 +372,38 @@ console.log("end");
 4. `Promise.all` 中一个任务失败后，其他任务一定会停止吗？
 5. 什么情况下应该使用 `for await...of`？
 
+### 参考答案
+
+::: details 第 1 题 · 没有 return 也返回 Promise
+返回一个已 fulfilled、值为 `undefined` 的 Promise，而不是 `undefined` 本身。`async` 的规则是统一包装：`return a + b` 得到 `Promise { 3 }`，没有 `return` 等价于 `return undefined`。
+
+函数体抛错则返回 rejected Promise，所以调用方要用 `await` 或 `.catch()` 才能拿到结果或错误。
+:::
+
+::: details 第 2 题 · await 只暂停当前函数
+不会。`await` 只暂停当前 `async` 函数，把控制权交还调用者；其他同步代码、定时器和 I/O 回调照常运行。
+
+例如 `run()` 里打印 `1` 后 `await`，外层先打印 `outside`，恢复后才打印 `2`、`3`。真正阻塞进程的是同步死循环或长时间计算，不是 `await`。这也是 Agent Loop 在等待模型时仍能处理取消和事件的原因。
+:::
+
+::: details 第 3 题 · forEach 丢弃返回值
+`forEach` 不消费回调的返回值，`async` 回调返回的 Promise 被直接丢掉。循环同步跑完就返回，没有任何机制等待这些 Promise；回调里的 rejection 也无法交回外层。
+
+需要顺序等待用 `for (const file of files) await process(file)`；需要并发用 `await Promise.all(files.map((file) => process(file)))`。
+:::
+
+::: details 第 4 题 · 其余任务仍会运行
+不一定，通常不会。`Promise.all` 在第一个 rejection 时立即返回，但其他任务已经在执行，没有自动取消机制，甚至可能在之后产生未处理的 rejection。
+
+失败时若要停止其余任务，必须让它们共享同一个 `AbortSignal`；若需要每项的结果，用 `Promise.allSettled`，它等全部结束并逐项报告 `fulfilled` / `rejected`。
+:::
+
+::: details 第 5 题 · 异步迭代的适用场景
+当下一个值本身需要异步获得时：逐行读取大文件、消费流式模型事件、从队列中持续取任务、处理分页 API。`for await...of` 会等到当前值就绪再取下一个，天然形成背压。
+
+普通数组用 `for...of` 即可；异步迭代器用于“下一个值本身需要等待”的序列，用 `yield` 逐个产出。
+:::
+
 ## 练习
 
 1. 给本章的 `run()` 增加 `setTimeout` 和第二个 `await`，先写出预期输出再运行。

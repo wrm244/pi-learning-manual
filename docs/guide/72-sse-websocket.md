@@ -332,6 +332,67 @@ stateDiagram-v2
 5. 写出三个可能导致“本地 SSE 正常、线上卡住”的原因。
 6. 为什么 WebSocket 消息仍要做大小限制和权限检查？
 
+### 参考答案
+
+::: details 第 1 题 · 心跳事件与浏览器验证
+复用心跳定时器，但把注释行换成真正的事件，客户端才能用 `addEventListener("heartbeat")` 收到——注释行只用于保活，不触发任何事件监听。
+
+```js
+const heartbeat = setInterval(() => {
+  sendEvent(response, "heartbeat", { at: Date.now() });
+}, 15_000);
+```
+
+验证时打开浏览器 Network 面板的 EventStream 视图，或在控制台挂监听器，确认约每 15 秒出现一次。`cleanup` 里要 `clearInterval(heartbeat)`；心跳仍走 `sendEvent`（带 `id`），因为重连后的新连接不会收到旧连接上写过的事件。
+:::
+
+::: details 第 2 题 · 断线重连的事件补发
+把 `run.events` 改成固定容量的环形队列（例如最近 100 条），每条保留递增 `id`。连接建立时读取请求头：
+
+```js
+const replayAfter = Number(request.headers["last-event-id"] ?? 0);
+for (const entry of run.events) {
+  if (entry.id > replayAfter) {
+    sendEvent(response, entry.event, entry.data, entry.id);
+  }
+}
+```
+
+补发从 43 开始，因为浏览器回传的是最后成功处理的事件 ID。要点：ID 必须来自持久的、单调递增的事件日志，而不是每次连接从 1 开始；窗口要有上限，否则长期运行会无限增长；仍不保证 exactly-once，客户端要按 `id` 去重。
+:::
+
+::: details 第 3 题 · 订阅者泄漏检测
+在 `cleanup` 里删除订阅者、清定时器，并同时挂到 `request.on("close")`、`response.on("close")`、`response.on("error")` 上；`Set.delete` 本身幂等，所以 `close` 与 `error` 先后触发也不会出错。
+
+```js
+const cleanup = () => {
+  clearInterval(heartbeat);
+  run.subscribers.delete(subscriber);
+  console.error(`subscribers=${run.subscribers.size}`);
+};
+```
+
+测试方法：建立三个连接再逐个断开，观察计数回落到 0；若不回落，说明只监听了其中一种关闭事件，或 `subscriber` 引用不是同一个函数。
+:::
+
+::: details 第 4 题 · WebSocket 推送与重连对比
+服务端用 `ws` 的 `noServer` 加 `handleUpgrade`，事件直接 `ws.send(JSON.stringify({ event: "text_delta", data }))`；客户端在 `onmessage` 里按 `event` 分发。服务端结构和服务代码量与 SSE 相近。
+
+差别在重连：`EventSource` 内置自动重连和 `Last-Event-ID`，WebSocket 要自己实现指数退避、重连后的游标补发，以及协议层 `ping/pong` 与业务心跳两套保活。因此“只收事件”的场景 SSE 更省事，双向高频交互才值得上 WebSocket。
+:::
+
+::: details 第 5 题 · 线上 SSE 卡住的原因
+常见三类：一是反向代理缓冲（nginx `proxy_buffering`、缺少 `x-accel-buffering: no`），事件写进 Node 却攒在代理里；二是压缩或改写中间件（缺 `no-transform`）以及 CDN 缓存；三是空闲超时，长时间无数据被中间设备断开，而服务器没发 heartbeat。
+
+另外 `flushHeaders()` 缺失会让响应头迟迟不到客户端。排查时用 `curl -N` 分别直连应用和经过代理，对比事件到达时间即可定位哪一层在缓冲。
+:::
+
+::: details 第 6 题 · 握手后仍要逐帧校验
+WebSocket 握手只证明连接建立时的 cookie、Origin 合法，之后每条 `message` 都可能来自越权或被劫持的会话，所以每条消息仍要校验会话与权限，不能“握手成功就信任”。
+
+大小限制防的是内存 DoS：单个帧可能是几十 MB 文本或二进制。示例中对 `isBinary` 或 `data.length > 64 * 1024` 直接 `ws.close(1009, "message too large")`，并拒绝把二进制帧当 JSON 解析。
+:::
+
 ## 下一章
 
 下一章把运行事件和 Session 历史写入 JSONL 或 SQLite，并讨论崩溃恢复与数据迁移。

@@ -578,6 +578,38 @@ error
 4. 你是否能解释 Session 树与文件的关系？
 5. 你是否能说清楚扩展为什么不是沙箱？
 
+
+### 参考答案
+
+::: details 第 1 题 · 用验收标准判断等级
+不要凭“看懂了”回答，用本章的验收项做证据：能不看提示独立完成、全部验收项通过、并且能用自己的话复述机制，才算这一级完成。
+
+一个可执行的判断表：Level 1 能解释 `A D F C E B` 的微任务顺序；Level 2 能写出原子写和带超时的子进程封装；Level 3 能用 `curl -N` 验证 SSE 不被缓冲；Level 4 能跑通带 `toolCallId` 回填的最小循环；Level 5 能从 `leafId` 打印当前分支。任一条做不到，就先留在那一级，按“每级至少两个练习”的节奏补齐。
+:::
+
+::: details 第 2 题 · 用卡点和验收找薄弱项
+最有效的信号不是“哪题最长”，而是“哪题卡住超过 30 分钟、或哪条验收项反复做不出来”。把卡点记下来，它通常指向一个具体机制，而不是整章内容。
+
+例如：说不出为什么并发写不产生交错内容 → Level 2 原子写；SSE 在本地正常但代理后卡住 → Level 3 响应头与心跳；工具被反复调用 → Level 4 的 `toolCallId` 回填；恢复后分支不对 → Level 5 的 `leafId`；扩展在无 UI 模式调用 `confirm()` → Level 6 的 `ctx.hasUI` 检查。按这个映射回到对应章节重读，比从头再读一遍有效。
+:::
+
+::: details 第 3 题 · 复述 Agent Loop 的检查点
+合格的复述应覆盖顺序与边界：`agent_start` → `turn_start` → `transformContext` → `convertToLlm` → Provider 流式请求 → assistant 消息 → 工具执行 → tool result → `turn_end` → 判断是否还有下一 turn → `agent_end`。
+
+还要说出三件事：`AgentMessage` 与 LLM `Message` 不是同一类型，`convertToLlm()` 会过滤 UI-only 消息；工具结果按 `toolCallId` 关联并按源顺序回填；`finishTurn()` 决定结束、继续还是保持正常调度。能讲清这三处，才算真的理解循环，而不是背下事件名。
+:::
+
+::: details 第 4 题 · 文件是日志，树是视图
+Session 文件是追加式 JSONL：entry 只追加、不删除，每条带 `id` 和 `parentId`。树是读取时由 `leafId` 加 `parentId` 还原出来的逻辑结构，两者不是一回事。
+
+所以 `branch()` 只移动 leaf，旧 entry 仍留在文件里；`getBranch(leaf)` 从 leaf 回溯出当前分支，`buildSessionProjection()` 再把 entry 投影成模型上下文；`createBranchedSession()` 只复制指定路径到新文件。能解释“为什么不能删除旧 entry”（否则重放和分支都会失效），这题就算过关。
+:::
+
+::: details 第 5 题 · 扩展是进程内的策略层
+扩展运行在 Pi 进程里，权限 gate 只是在 tool call 执行前做一次“允许 / 拒绝”判断，它自己不构成隔离边界：被放行的工具仍可启动子进程、读写文件、访问网络，扩展代码也可以直接 `import fs` 或 `child_process`。
+
+本章练习 6.2 的提示已经把边界说清楚：正则匹配 `rm -rf` 不是完整的 shell 解析，不能宣称强安全。真正的隔离要靠独立进程、受限用户或容器。把 gate 当沙箱，会让“已经拦过”变成虚假的安全感；正确的说法是“gate 降低误操作风险，沙箱负责限制影响范围”。
+:::
 ## 下一章
 
 下一章进入附录：术语表、命令速查、常见问题和主题索引。

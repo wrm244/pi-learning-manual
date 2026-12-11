@@ -294,6 +294,38 @@ node /tmp/event-loop.mjs
 4. Node 进程为什么可能迟迟不退出？
 5. `process.exit()` 与设置 `process.exitCode` 有什么区别？
 
+### 参考答案
+
+::: details 第 1 题 · 主线程阻塞
+不能。事件循环只有在调用栈为空时才能取下一个回调；死循环占满主线程，libuv 即使已经完成 I/O 并把结果放进队列，JavaScript 回调也没有机会运行，定时器同样被推迟。
+
+所以耗时计算要拆分，或在批次之间让出控制权（`await`、`setImmediate`）。Agent Loop 在等待模型时能处理取消，靠的正是把控制权交回事件循环。
+:::
+
+::: details 第 2 题 · nextTick 的优先级
+`process.nextTick` 先执行。它在当前操作结束后、Promise 微任务之前清空队列，所以示例输出先是 `nextTick`，再是 `promise`。
+
+两个队列都在当前宏任务之后、下一个阶段之前清空。递归调用 `process.nextTick`（或不断产生微任务）会饿死事件循环，定时器和 I/O 永远轮不到。
+:::
+
+::: details 第 3 题 · 定时器顺序不确定
+顶层代码里 `setTimeout(0)` 与 `setImmediate` 的先后受进程启动状态和当前事件循环阶段影响，没有稳定保证；在 I/O 回调内部，`setImmediate` 通常先于 `setTimeout(0)`，因为 check 阶段紧跟 poll 阶段。
+
+依赖固定顺序的代码会在不同负载或机器上翻转。需要顺序就显式嵌套，或用 Promise 串起来，而不是比较两个定时器谁先跑。
+:::
+
+::: details 第 4 题 · 进程不退出的原因
+调用栈为空并不等于可以退出：未清除的 `setInterval`、打开的 server 或 socket、子进程、事件监听器、未完成的 I/O 都是活跃句柄（ref），会让事件循环继续等待。
+
+清理方式：`clearInterval(timer)`、`server.close()`、`child.kill()`，以及移除监听器。Pi 的 `dispose()`、`abort()` 和关闭流程就是在处理这些资源；忘记清理会让进程挂着，或让测试互相污染。
+:::
+
+::: details 第 5 题 · exit 与 exitCode
+`process.exitCode = 1` 只设置退出码，让当前工作自然收尾，事件循环按正常条件退出，`finally`、文件 flush 和事件清理都有机会执行。
+
+`process.exit()` 立即终止进程，可能跳过 `finally`、缓冲写入和清理逻辑。因此优先设置 `exitCode`，只有必须强制结束时才直接 `exit()`。
+:::
+
 ## 练习
 
 1. 在实验脚本中加入一个未清除的 `setInterval`，观察进程为什么不退出，再用 `clearInterval` 修复。

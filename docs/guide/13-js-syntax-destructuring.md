@@ -389,6 +389,38 @@ const assistantTexts = assistantMessages.map(
 5. 为什么 `every` 对空数组返回 `true` 可能导致逻辑错误？
 6. 为什么用 `type` 字段判断联合类型比 `in` 更好？
 
+### 参考答案
+
+::: details 第 1 题 · 解构重命名
+在冒号左边写源字段名，右边写新变量名：
+
+```js
+const { content: text, role: messageRole } = message;
+```
+
+两者可以同时使用默认值，例如 `const { name: userName = "anonymous" } = user;`，意思是取 `name` 字段存进 `userName`，字段缺失时用默认值。重命名常用于避免与本地变量同名。
+:::
+
+::: details 第 2 题 · 对象展开的浅拷贝
+是浅拷贝。`{ ...original }` 只把第一层字段复制到新对象，嵌套对象、数组仍是共享引用，改 `next.nested.b` 会连带改到原对象。像 `{ ...state, messages: [...state.messages, message] }` 这种写法，`messages` 这一层是新的，但每条消息对象本身仍共享；需要完全独立时用 `structuredClone()` 或逐层重建。
+:::
+
+::: details 第 3 题 · 可选链与空值合并
+`?.` 解决“访问链中途为空就报错”：左侧是 `null` 或 `undefined` 时整个表达式短路为 `undefined`，例如 `user?.profile?.address?.city`。`??` 解决“只在缺失时给默认值”，左侧是 `null` 或 `undefined` 才取右侧，`0` 和空字符串会被保留。注意 `obj?.a.b` 只在 `obj` 为空时短路，`obj.a` 为空时访问 `.b` 依然报错。
+:::
+
+::: details 第 4 题 · 数组方法的返回值
+`map` 返回一个等长的新数组，元素是回调的返回值，一对一转换。`filter` 返回新数组，只保留回调为真的元素，可能为空。`find` 返回第一个匹配的元素本身，没找到时返回 `undefined`，所以取到结果后要先判空再访问 `.execute` 等字段。三者都不修改原数组。
+:::
+
+::: details 第 5 题 · every 对空数组
+空数组里没有反例，`[].every(...)` 按定义返回 `true`。如果业务含义是“这批工具结果全部要求 terminate”，空批次会被误判成满足条件，从而错误结束。Pi 的“整批工具都要求终止”规则要结合批次非空判断，写成 `results.length > 0 && results.every(...)`，或先检查长度再判断。
+:::
+
+::: details 第 6 题 · 标签联合的判别
+`in` 只能检查某个属性是否存在，遇到同名可选字段、继承属性就分不清，也无法让类型收窄。带 `type` 字段的联合类型让每个分支互斥，`switch (block.type)` 之后 TypeScript 能收窄到具体变体，读代码也能直接看出这是 `text` 还是 `toolCall`。仓库规则因此要求用标签联合，而不是用 `"report" in entry` 猜类型。
+:::
+
 ## 练习
 
 1. 从 `messages` 中筛出所有 `role === "assistant"` 的消息，再提取它们是文本还是 Tool Call。

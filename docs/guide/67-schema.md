@@ -345,6 +345,44 @@ JSON Schema 的 `default` 是说明性 annotation。需要默认值应在业务�
 5. tagged union 为什么比无 tag 的 union 更容易校验和报错？
 6. 为什么 `default` 不会自动出现在验证后的值里？
 
+### 参考答案
+
+::: details 第 1 题 · 类型擦除与运行时边界
+TypeScript 类型只在编译期存在，编译后 `ReadArgs` 会被完全擦除；运行时收到 `{ path: 123 }` 或 `{ offset: "ten" }` 时不会自动检查。类型断言 `raw as ReadArgs` 也只是让编译器闭嘴，没有验证任何字段。
+
+而工具参数来自模型、配置来自磁盘、MCP 定义来自网络，都跨越了 TypeScript 管不到的边界。没有运行时 schema，错误会深入到业务代码，变成路径错误、数据库异常或危险操作。正确顺序是：解析 JSON → schema 校验 → 才调用 `tool.execute()`。
+:::
+
+::: details 第 2 题 · 三种校验入口的取舍
+`check(value)` 只返回 boolean，适合“有效就继续”的分支，最省事；`validate(value)` 返回 `{ ok, value/errors }`，一次拿到值和错误，适合既要用值又要报告问题的场景；`errors(value)` 只返回错误数组，适合单独渲染错误。
+
+当错误要回给模型修正时，用 `errors()` 或 `validate()`，因为每条错误带 `path`（JSON Pointer）与 `keyword`，能指出 `/offset` 的 `minimum` 不满足，而不是笼统的 “invalid input”。
+:::
+
+::: details 第 3 题 · coerce 与 parse 的启用条件
+默认 `compile(schema)` 只有 `check()`、`errors()`、`validate()` 三个方法。传入 `compile(schema, { coerce: true })` 后才多出 `coerce()` 与 `parse()`。
+
+`coerce()` 做宽松转换，并且会复制它改变的路径，不修改原对象；没有变化时返回原值本身。`parse()` 先转换再校验，返回 `{ ok, value/errors }`。因此接受 `{ offset: "10" }` 这类模型常见输出时用 `parse()`，但 `"10abc"` 不应被随意接受，coercion 是兼容层而不是放宽安全边界的许可证。
+:::
+
+::: details 第 4 题 · 默认关闭的对象
+默认不允许。`obj({ path: str() })` 会生成 `additionalProperties: false`，所以 `compile(Args).check({ path: "a.txt", extra: 1 })` 返回 `false`，错误路径是 `/extra`。
+
+这对工具参数是合理默认：未知字段通常意味着模型误解了接口，或有人试图注入额外参数。确实需要扩展字段时才写 `obj(fields, { open: true })`。不要为了“让调用成功”而默认开放对象。
+:::
+
+::: details 第 5 题 · 带 tag 联合的分派优势
+当每个分支都有统一的 `lit()` tag（如 `kind: lit("text")`、`kind: lit("image")`），validator 先读 tag，只校验匹配的那一个分支。好处有两点：不必对每个分支都跑一遍，性能和错误都更可控；报错定位在 `/kind` 上，而不是“所有分支都失败”的模糊结论。
+
+如果多个分支形状相同又没有 tag，validator 只能逐个尝试，既慢又难给出可操作的错误。因此设计消息、block 一类数据时，优先给明确的判别字段。
+:::
+
+::: details 第 6 题 · default 为何不自动填充
+JSON Schema 里的 `default` 是 annotation（说明性元数据），不是验证语义的一部分：validator 只判断值是否满足约束，不会因为字段缺失就写入默认值。所以校验通过的值仍然可能缺少该字段。
+
+需要默认值时应在业务代码里显式合并，例如先取 `value.limit ?? 20`，或在工具入口构造完整参数。把 `default` 当赋值会造成“schema 写了默认值、运行时却没有”的隐蔽不一致。
+:::
+
 ## 练习
 
 1. 为“读取文件”工具定义 `path`、`offset`、`limit`、`mode` 四个字段，要求 `offset >= 1`，`limit` 可选。

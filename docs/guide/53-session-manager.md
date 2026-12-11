@@ -377,6 +377,44 @@ for await (const line of lines) {
 5. 为什么两个 Pi 进程不能安全地同时写同一个 Session？
 6. `buildSessionProjection()` 和 `buildSessionContext()` 的职责有什么不同？
 
+### 参考答案
+
+::: details 第 1 题 · 存储历史与模型上下文
+Session 文件是追加式存储树：header 加所有 entry，包含多个分支、`custom` 状态、被 `context_edit` 修改前的原文、被压缩的原始消息。它保存完整历史，会持续增长。
+
+模型上下文是从当前 `leafId` 沿 `parentId` 回溯出的那条活动分支，再应用 `context_edit`、compaction 保留边界和 `custom_message` 后得到的消息。不在分支上的节点、`custom` entry 和压缩掉的原文都不进入请求，所以两者不能互相替代。
+:::
+
+::: details 第 2 题 · custom 与 custom_message
+`custom` entry 保存在 Session 中，但不会转换成 LLM 消息，适合 todo 列表、外部 ID、上次同步时间这类机器状态。`custom_message` 也保存在 Session 中，但会转换成 user message 进入模型上下文，适合“让模型知道的扩展注记”。
+
+选择标准就是：你希望模型看到它，还是只希望宿主在恢复时读回来。把该隐藏的状态写成 `custom_message` 会污染上下文；把需要模型遵守的注记写成 `custom`，模型根本看不到。
+:::
+
+::: details 第 3 题 · compaction 不删除原文
+不会。Compaction 是一个新的 entry，保存摘要、从哪个 entry 开始保留（`firstKeptEntryId`）、压缩前后的 token 估算等。原始消息仍然留在文件里。
+
+后续请求才用摘要替代更早的消息，并保留 `firstKeptEntryId` 之后的消息。所以用户仍能查看详细历史，模型只接收摘要。也正因如此，compaction 不是“重新开始”，摘要必须保留足够的近期上下文、工具状态和用户约束，否则模型会忘记正在做的任务。
+:::
+
+::: details 第 4 题 · branch 只移动 leaf
+不会。`branch(fromId)` 只把当前 `leafId` 移到某个旧节点，下一条消息以它为 `parentId` 追加，从而在同一个文件里长出新路径；另一个分支的 entry 一条都不删。
+
+真正创建新文件的是 `createBranchedSession(leafId)`：它把指定路径复制到新 Session，并通过 header 的 `parentSession` 建立来源关系，适合分享分支或避免单文件不断累积分支。高层 fork 还会重建模型、工具和扩展上下文。
+:::
+
+::: details 第 5 题 · 单文件单写者
+因为 `appendFileSync` 只是单行追加，不是跨进程事务。两个进程同时写同一文件可能产生交错的行；读取方拿到的 `leafId` 也可能已经过期；分支操作更要求由当前拥有 Session 的进程执行。
+
+一旦行交错，树结构和 JSON 解析都会损坏。因此一个 Session 文件同一时间只应由一个 Pi 进程写入：桌面端用锁文件或单实例避免共享写入，多客户端需要共享时应通过一个服务端串行化写入。
+:::
+
+::: details 第 6 题 · projection 与 context 的边界
+`buildSessionProjection()` 从存储树和当前 leaf 生成“这个 Session 的投影”，处理 active branch、`context_edit`、compaction 保留边界，以及后续 entry 对模型上下文的影响，更接近完整视图。
+
+`buildSessionContext()` 只返回模型实际需要的 `{ messages, thinkingLevel, model }`，把 entry 转成标准消息并应用压缩和上下文编辑。UI 可能需要所有分支、原始工具事件和 `custom` 状态；模型只应看到当前分支中允许它看到的内容，所以不能把 projection 直接当成请求上下文。
+:::
+
 ## 练习
 
 1. 用 `SessionManager` 创建内存 Session，追加用户和 assistant 消息，再打印 branch。

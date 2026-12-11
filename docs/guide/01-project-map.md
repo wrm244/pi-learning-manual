@@ -256,6 +256,46 @@ packages/coding-agent/src/core/sdk.ts
 5. `p2` 和 `p4` 为什么不适合作为初学主线？
 6. 根构建顺序中，为什么 `agent` 在 `ai` 之后？
 
+### 参考答案
+
+::: details 第 1 题 · ai 与 agent 包的职责边界
+`packages/ai` 只回答“怎样和模型说话”：消息是什么形状、模型有哪些能力和上下文窗口、如何把请求转换成某个 Provider 的协议、如何解析流式事件、如何保存凭证。它不负责 Agent 循环，也不写 Session 文件。
+
+`packages/agent` 回答“模型和工具如何循环”：接收消息和工具、调用 `StreamFn`、发 `message_start` / `tool_execution_start` 等事件、执行工具并把结果写回上下文、处理 steering / follow-up 与 turn 结束决策。
+
+一句话：`ai` 是模型访问层，`agent` 是控制流层；二者都不该知道 TUI 怎么画、JSONL 怎么写。
+:::
+
+::: details 第 2 题 · 内部消息为何要转成 LLM 消息
+`AgentMessage` 是 Agent 内部的消息类型，可以包含扩展自定义的消息，例如只给 UI 看的提示或自定义角色。模型只认识 `system`、`user`、`assistant`、`toolResult` 四类 `Message`。
+
+所以请求前必须经过 `convertToLlm`：过滤掉模型不该看到的 UI-only 消息，把自定义角色映射到四类之一，并规范化结构。跳过这一步，Provider 会收到不认识的 `role`，请求直接失败；或者把内部提示泄露给模型，改变行为。
+:::
+
+::: details 第 3 题 · Tool Call 与文本块的区别
+Tool Call 是 assistant 消息里的一种内容块（`type: "toolCall"`），带 `id`、`name`、`arguments`，`stopReason` 为 `toolUse`。它表达“请宿主执行某个工具”，本身不是已经发生过的操作。
+
+普通文本块是给用户看的最终内容，`stopReason` 通常是 `stop`。宿主只对 Tool Call 做查找工具、校验参数、执行，并把结果以 `toolResult` 消息（带同一个 `toolCallId`）送回模型。模型不能直接读写文件或启动进程，这是本章强调的核心边界。
+:::
+
+::: details 第 4 题 · Session 为何不是消息数组
+Session 是追加式树结构：每个 entry 有 `id` 和 `parentId`，可以分支、回退，当前 `leafId` 指向活动路径。除消息外它还记录模型切换、Compaction、扩展状态等 entry。
+
+下一次请求看到的上下文是从当前分支投影出来的结果，不是全部历史。如果只存消息数组，就无法表达分支、无法同时保留被放弃的尝试，也无法区分“原始 Session 历史”和“下一次请求看到的投影”。相关实现在 `packages/coding-agent/src/core/session-manager.ts`。
+:::
+
+::: details 第 5 题 · 实验应用为何不做主线
+`apps/p2` 是实验性 Web UI，README 明确标注 prototype，可能被替换；`apps/p4` 目标是“一人一个 Pi 服务”，每个 session 运行在独立 worker 中，基于 Chord 和 Durable，还要求比根仓库更高的 Node 版本。
+
+两者都不稳定，学到的 API 可能明天就变。初学主线应放在 `packages/coding-agent`：它把 `ai` 和 `agent` 组装成产品，包含 CLI、Session、内置工具、扩展、TUI 和 RPC。看懂产品层再回来看 p2/p4 如何复用，成本低得多。
+:::
+
+::: details 第 6 题 · 构建顺序为何不可颠倒
+因为后构建的包可能导入前面包的产物。`packages/agent` 通过 `StreamFn` 使用 `packages/ai` 的类型与构建结果；根 `build` 的顺序是 telemetry → schema → chord → tui → codemode → mcp → ai → durable → env → agent → coding-agent。
+
+如果先构建 `agent`，`ai` 的 `dist` 还不存在，类型解析会直接失败。遇到“找不到 workspace 包”的构建错误，先检查依赖包是否已构建，或直接运行完整的 `npm run build`；不要手动修改 `node_modules`。
+:::
+
 ## 下一章
 
 [第 2 章 开发环境与第一次运行](02-dev-environment.md) 会把仓库跑起来，并说明哪些命令可以安全执行、哪些测试会调用真实服务。

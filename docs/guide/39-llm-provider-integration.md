@@ -318,6 +318,39 @@ async function* fakeStream(request) {
 4. 流式事件中的 `text_delta` 和最终 `AssistantMessage` 是什么关系？
 5. 哪些 Provider 信息可以记录到日志，哪些不能？
 
+
+### 参考答案
+
+::: details 第 1 题 · Adapter 为什么不写进 Agent Loop
+因为各家 Provider 的形状差异是**局部知识**：消息角色字段不同、tool call 的 JSON 结构不同、流式事件名称不同、错误格式不同、usage 字段不同。把这些写进 Agent Loop，等于让循环逻辑被每一家 API 绑死，新增一个 Provider 就要改核心代码。
+
+正确的分层是 `Agent Loop → 统一 Message / StreamEvent → Provider Adapter → SDK 或 HTTP → 模型服务`。循环只认识统一消息，差异全部在 Adapter 内消化；在 Pi 中这层主要属于 `packages/ai`。
+:::
+
+::: details 第 2 题 · 模型目录记录哪些能力
+模型目录记录的是“这个模型是什么”，至少包括：属于哪个 Provider、使用哪个 API 协议（responses / messages / completions）、支持的输入类型（文本、图片、thinking）、最大输入与最大输出、是否支持 tool calling，以及定价和上下文窗口信息。
+
+它的价值在于**统一查询**：`getModel("openai", "gpt-5")` 拿到元数据，找不到就报 unknown model。若把这些能力散落在业务代码里，同一模型会在不同位置被当成不同能力使用——图片被发给不支持图片的模型、上下文窗口估算错误、工具调用支持判断错误。
+:::
+
+::: details 第 3 题 · AbortSignal 为什么创建时就传
+取消必须在**构造 HTTP 请求的那一刻**接进去，而不是请求发出后再想办法。Provider SDK 把 `signal` 作为请求参数，正是为了让底层 socket 与流有机会被中断；事后再设置只能等流自己结束。
+
+超时也要用同一套机制：`AbortController` + `setTimeout` 触发 `abort()`，并用 `AbortSignal.any([request.signal, controller.signal])` 同时保留上层信号。只传内部 controller 的常见 bug 是：超时能生效，但用户点“取消”传不到 Provider，请求继续跑完并计费。
+:::
+
+::: details 第 4 题 · text_delta 与最终消息的关系
+`text_delta` 是**增量片段**，不是完整内容；`text_start` / `text_delta` / `text_end` 描述一个 text block 的构建过程，工具调用同理有 `toolcall_start` / `toolcall_delta` / `toolcall_end`。
+
+流结束时 `done` 事件带来 `stopReason` 和 usage，此时 builder 才拼出完整的 `AssistantMessage`。所以调用方不应在 delta 阶段假定消息已成型；流式与非流式两条路径最终必须产出同一种 `AssistantMessage`，否则上层要写两套逻辑。
+:::
+
+::: details 第 5 题 · 哪些 Provider 信息能进日志
+可以记录的是**结构化、非秘密**的字段：`provider`、`model`、`requestId`、HTTP `status`、`durationMs`、`errorCode`。
+
+不能记录：`apiKey`、`token`、`authorization`、`cookie`，以及完整 request body——它可能含用户隐私或注入内容。特别要提防间接泄露：记录整个 HTTP request 对象、把异常里的请求对象序列化、或把配置文件内容写进 tool result。`packages/ai` 的 adapter 是最容易踩这个坑的位置，第 37 章的 `redactHeaders` 等脱敏方法应直接复用。
+:::
+
 ## 下一章
 
 第 40 章从 LLM、Token 和消息角色开始讲模型 API 的基本单位。第 39 章的 Adapter 会把这些基本单位送到真实或假的 Provider。

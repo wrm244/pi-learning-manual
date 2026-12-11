@@ -510,6 +510,38 @@ flowchart LR
 4. 为什么不要从 TUI 或 Chord 开始读？
 5. RPC 与 SDK 共用哪些核心对象？
 
+
+### 参考答案
+
+::: details 第 1 题 · 类型比实现更稳定
+TypeScript 项目里类型定义变动的频率远低于实现细节，先读 `packages/agent/src/types.ts`、`packages/ai/src/types.ts` 这类文件，可以先拿到字段名和 tagged union 的形状，知道“数据长什么样”。
+
+有了字段表，再去读函数时就只需判断“这里怎么填这些字段”，不必在几百行实现里反推数据结构。反过来先读实现，容易把某个分支的临时写法当成协议，读完仍然说不清一条消息的完整形态。
+:::
+
+::: details 第 2 题 · 编排层与循环层的分工
+`agent-session.ts` 是产品编排层：它处理用户输入、扩展命令与钩子、Skill 与 Prompt Template 展开、model 与 auth 校验、steering / followUp 队列、retry、compaction，最后才调用 `agent.prompt()`，并在 `agent_settled` 时收尾。
+
+`agent-loop.ts` 是低层循环：只管一个 turn 的 `transformContext` → `convertToLlm` → Provider 流式请求 → 工具执行 → `finishTurn` 这一段，不关心产品语义。所以“为什么这次请求没发出去”通常查前者，“为什么这一轮没有结束”查后者。
+:::
+
+::: details 第 3 题 · `leafId` 决定恢复出哪条分支
+Session 是追加式树，`leafId` 指向当前活跃分支的末端。加载时先建 `byId` 索引与 `leafId`，再由 `getBranch(leaf)` 从 leaf 沿 parent 回溯出消息序列，交给 `buildSessionProjection()` 转成上下文。
+
+因此恢复后看到的是 leaf 的回溯路径，而不是文件里的全部 entry；`branch()` 只移动 leaf 指针。恢复了错误的分支，几乎总是 leaf 不对，而不是消息丢了。
+:::
+
+::: details 第 4 题 · 先跟主链路，别从局部开始
+TUI、Chord、Durable、`apps/p2`、`apps/p4` 这些都是主链路之外的局部实现或高级案例：TUI 关心 `Component.render(width)` 与差分渲染，Chord 关心按键绑定，都不是理解“一次请求如何走完”的前置条件。
+
+从它们开始读，会在终端转义序列和渲染细节里迷路，还容易误以为它们是运行时依赖。正确顺序是 `main.ts` → `agent-session.ts` → `agent-loop.ts` → `session-manager.ts`，先把调用链打通，再按问题回到局部。
+:::
+
+::: details 第 5 题 · RPC 与 SDK 共用的核心对象
+两者都建立在同一套 core 服务上：`createAgentSession()` / `createAgentSessionRuntime()` 装配出的 `AgentSession`，以及它背后的 `SessionManager`（读写 JSONL）、`SettingsManager`（用户与项目设置）、`ModelRegistry`（模型与认证）、tool registry（工具注册与激活）和 extension runner（扩展生命周期）。
+
+差别只在最外层：SDK 由宿主代码直接调用这些对象并订阅事件；RPC 把它们包成 stdin 命令与 stdout 的 response / event，用 `id` 关联请求，并用 `agent_settled` 表示真正空闲。所以调试 RPC 的问题，常常要回到 `AgentSession` 这一层看。
+:::
 ## 下一章
 
 下一章是分级练习册，把全书概念变成可验收的任务。

@@ -285,6 +285,38 @@ Durable 使用 Chord 的 document、store、context 和跨进程能力。p4 再�
 4. `local` 类型为什么不按 principal 分实例？
 5. Chord 和 Durable 的职责边界是什么？
 
+### 参考答案
+
+::: details 第 1 题 · 四个概念的分工
+**Contract** 是运行时对象类型：名字、选择实例的 params、所在 host、state 与 method 成员、version，用 `@earendil-works/pi-schema` 写成 JSON Schema，同时用于参数校验、类型推断、跨进程协议、版本兼容和 admission。
+
+**Facet** 是一个插件针对某个 host 的声明：它提供哪些 contract、向哪些 registry 贡献内容、对应哪个 factory。**Host** 是对象实际运行的进程，持有 link、registry 和 store。**Reference** 是 `host.get()` 返回给调用方的句柄，是 live 的代理而不是对象本体，调用经路由序列化，持有它会让对象保持存活。
+:::
+
+::: details 第 2 题 · 为什么需要 principal
+Chord 的对象定位键是 `(type, params, principal key)`。如果只有 type 和 params，两个用户请求同一组参数（比如同一个 `language: "de"`）会落到同一个实例，A 就能读到 B 的状态。
+
+principal 表示调用者是谁，来自 link 或应用层；对象按 principal key 分开保存，admission 再据此判断谁能调用哪个 member。是否按 principal 分实例是 contract 设计的一部分，不是调用时的可选项。
+:::
+
+::: details 第 3 题 · 热重载为什么不能丢内存
+对象不是纯函数：它可能拥有 document、表格行、打开的连接和正在进行的调用。直接丢掉旧对象内存会丢数据、断连接，并让在飞调用失败。
+
+Chord 的 reload 按 host 逐个替换：新调用进入新代码，在飞调用尽量在旧代码上完成，能保留的数据和连接尽量保留，失败时回退保留旧代码。目标是 host 持续运行，而不是“所有代码瞬间替换”。
+:::
+
+::: details 第 4 题 · local 类型为什么不按 principal 分
+`local(...)` 表示只在一个 host 内使用的对象类型，不存在跨 principal 的进程边界；在这个范围内，隔离由调用它的上层逻辑负责，而不是由 Chord 再拆一份实例。
+
+如果强行按 principal 拆分，同一 host 内会多出大量只为单人服务的对象，浪费内存和激活成本。反过来说，`remote(...)` 这类可跨 host 的类型才需要把 principal 纳入定位键。
+:::
+
+::: details 第 5 题 · Chord 与 Durable 的边界
+Chord 是跨进程**对象运行时**：host、link、contract、facet、reference、registry、document/store，以及按 host 的插件热重载。它回答“对象在哪、谁能调、参数和结果怎么过网”。
+
+Durable 是**持久执行**框架：Conversation/Entry、Document、Task checkpoint、Submission、`resume()`、`sleepUntil`、Signal。它回答“崩溃后从哪继续、重试怎么不重复执行”。Durable 用 Chord 的 document、store、context 和跨进程能力；p4 再搭在两者之上。
+:::
+
 ## 练习
 
 画一个包含浏览器、server 和两个 worker 的图，标出：

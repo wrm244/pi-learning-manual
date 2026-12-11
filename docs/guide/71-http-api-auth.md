@@ -318,6 +318,91 @@ flowchart TD
 5. 故意在日志里放入假 token，写一个脱敏函数把它替换成 `[REDACTED]`。
 6. 解释为什么“密码哈希”和“API key 哈希”可以使用不同算法。
 
+### 参考答案
+
+::: details 第 1 题 · Bearer 中间件
+在路由分派前解析 `Authorization`，只对 `/api/*` 生效：
+
+```js
+function requireApiKey(request) {
+  const header = request.headers.authorization ?? "";
+  const match = /^Bearer (.+)$/.exec(header);
+  if (!match) throw Object.assign(new Error("missing api key"), { status: 401 });
+  const presented = match[1];
+  const record = keys.find((k) => k.prefix === presented.slice(0, 11));
+  const actual = hashApiKey(presented);
+  if (!record || !timingSafeEqual(actual, record.digest)) {
+    throw Object.assign(new Error("invalid api key"), { status: 401 });
+  }
+}
+```
+
+数据库只存 `prefix` 与 `digest`，比较用 `timingSafeEqual`；失败返回 `401`，不要回显 key。验证：不带 header 与带错误 key 都得 401，正确 key 放行，且 key 不出现在 URL 或日志里。
+:::
+
+::: details 第 2 题 · 对象级授权
+不能只检查“已登录”，要把资源归属放进查询本身：
+
+```js
+function getRunForUser(runId, userId) {
+  const run = runs.get(runId);
+  if (!run || run.ownerId !== userId) return undefined;
+  return run;
+}
+```
+
+handler 里 `const run = getRunForUser(match[1], session.userId)`；取不到就返回 `403`（明确知道资源存在）或 `404`（敏感资源，避免暴露存在性）。验证：用户 A 的 session 请求用户 B 的 run，必须拿不到内容。只在前端隐藏按钮不算授权，攻击者可以直接请求 API。
+:::
+
+::: details 第 3 题 · 登录限流
+用 `allow(key)` 令牌桶包住登录 handler：key 应来自可信身份，例如“客户端 IP + 账号”，不要直接用任意 `x-forwarded-for`；容量和补充速率按登录成本设置，失败也计数。
+
+```js
+if (!allow(`login:${ip}:${body.email}`, 5, 0.1)) {
+  return sendJson(response, 429, { error: "rate_limited" }, {
+    "retry-after": "10",
+  });
+}
+```
+
+验证：连续请求超过容量后返回 `429` 和 `Retry-After`，等待补充后恢复。生产环境还要考虑多进程共享计数、代理后的真实地址和 Map 清理；内存桶只适合单进程学习。
+:::
+
+::: details 第 4 题 · 三个 cookie 属性的边界
+- `HttpOnly`：JavaScript 读不到 cookie，降低 XSS 直接窃取 session 的风险；但不能阻止 XSS 借用户身份发请求、读页面或操作 DOM。
+- `Secure`：只通过 HTTPS 发送，防止明文链路泄露；本地 HTTP 调试时不会发送。
+- `SameSite=Lax`：跨站子请求通常不携带 cookie，顶级导航仍有例外，可缓解 CSRF；但旧浏览器、同级子域和某些导航行为仍需 CSRF token 与 `Origin` 检查。
+
+`__Host-` 前缀还要求 `Secure`、`Path=/` 且无 `Domain`。CORS 不是认证，它只限制浏览器读取响应，不阻止请求到达服务器。
+:::
+
+::: details 第 5 题 · 日志脱敏函数
+先对结构化对象做递归替换，再 `JSON.stringify`，避免拼接字符串时漏字段：
+
+```js
+const SECRET = /^(authorization|cookie|set-cookie|password|token|api[-_]?key)$/i;
+
+function redact(value, key = "") {
+  if (SECRET.test(key)) return "[REDACTED]";
+  if (Array.isArray(value)) return value.map((v) => redact(v));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redact(v, k)]),
+    );
+  }
+  return value;
+}
+```
+
+还要过滤 URL 查询参数里的密钥、`Bearer` 头、refresh token 和一次性登录 token。测试：放入假 token 后断言输出中不包含原值。
+:::
+
+::: details 第 6 题 · 两种哈希的选择
+用户密码是低熵、可猜测的输入，攻击者拿到哈希后可以高速字典攻击，所以必须用带盐、可调成本的慢哈希，如 `scrypt`、`argon2id` 或 `bcrypt`，并保持登录失败响应时间近似一致。
+
+API key 由服务端用 `randomBytes` 生成，已经是高熵随机值，暴力猜测不可行，用 SHA-256 足够，而且每次请求都要校验，慢哈希会拖垮吞吐。两者都只存哈希（API key 另存前缀用于查找与展示），比较都用 `timingSafeEqual`，泄露时都无法直接复用明文。
+:::
+
 ## 下一章
 
 下一章把普通 JSON API 扩展成单向流和双向连接：SSE 与 WebSocket。

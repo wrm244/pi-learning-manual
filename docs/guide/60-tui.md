@@ -269,6 +269,47 @@ if (ctx.hasUI) {
 4. 在 Agent 流式文本更新时，为什么不能直接把每个 delta 当成最终消息保存？
 5. 为什么扩展在 RPC 模式下不应直接打印到 stdout？
 
+### 参考答案
+
+::: details 第 1 题 · render 与 requestRender
+`render(width)` 是一次**查询**：根据组件当前状态和可用列宽，返回若干行字符串，每行可见宽度不得超过 `width`。它由渲染管线在需要时调用，应当只读且可缓存，不能在内部再请求渲染。
+
+`requestRender()` 是**通知**：标记需要下一帧重绘，由 TUI 在事件循环里统一调度。在 `render()` 里调用它会造成递归请求、帧停不下来。`invalidate()` 则丢弃组件缓存，让下次 `render()` 重新计算。
+:::
+
+::: details 第 2 题 · 主屏为什么不用自己存历史
+`TuiMainScreen` 写入终端主缓冲区，也就是普通屏幕，终端本身保留 scrollback 并负责滚动。应用只需给出当前帧的行，用户向上翻页由终端处理，所以不必在内存里维护完整消息历史。
+
+`TuiAltScreen` 相反：它切到备用缓冲区，使用固定 viewport，滚动位置、可见区域和鼠标滚轮都要由程序自己管理。这也是聊天类界面选主屏、全屏编辑器或仪表盘选备用屏的原因。
+:::
+
+::: details 第 3 题 · 两行文本组件
+关键是按可见宽度截断，而不是 `str.length`：
+
+```ts
+class TwoLines implements Component {
+  render(width: number): readonly string[] {
+    return ["第一行", "第二行"].map((line) => truncateToWidth(line, width));
+  }
+  invalidate(): void {}
+}
+```
+
+中文是宽字符，一个汉字占两列，用 `length` 判断会算少；需要补齐边框时再用 `visibleWidth()` 算真实列数。多行内容应保证每行都 ≤ `width`，否则终端会折行，光标位置随之错位。
+:::
+
+::: details 第 4 题 · delta 不能当最终消息
+`text_delta` 是显示过程的增量，可能被拆成很多片，也可能在工具调用、重试时被打断。把它逐条当最终消息保存，transcript 会碎片化，重放、压缩和缓存都难以稳定。
+
+权威数据是 `message_end` 携带的完整消息。界面用 delta 追加临时内容以获得流式效果，收到 `message_end` 后用完整消息替换临时内容；工具状态同理，以 `tool_execution_end` 的结果为准。
+:::
+
+::: details 第 5 题 · RPC 下 stdout 是协议通道
+RPC 模式用严格 JSONL 通信：stdout 只承载 response、session event 和扩展 UI record，客户端按换行切分解析。扩展直接打印一行普通文本，就会破坏 framing，让客户端把日志当成协议记录而解析失败。
+
+日志应写 stderr。交互应使用 `ctx.ui`：它知道当前是 interactive、print、JSON 还是 RPC，在非交互环境返回明确的拒绝或默认值，也不会启动第二个渲染器或抢读 stdin。
+:::
+
 ## 下一章
 
 下一章比较 SDK、RPC、JSON 和 print 四种集成方式，重点是进程边界、协议 framing 与“何时算真正完成”。

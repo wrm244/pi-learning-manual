@@ -360,6 +360,44 @@ flowchart TD
 5. JSON 模式为什么先写 Session header？
 6. RPC 的 prompt response 为什么不能当作完成通知？
 
+### 参考答案
+
+::: details 第 1 题 · 非 TTY 自动 print
+`resolveAppMode()` 的第三条规则是 `parsed.print || !stdinIsTTY || !stdoutIsTTY`，所以只要 stdin 或 stdout 被重定向，即使没写 `--print` 也会进入 print 模式。典型例子是 `echo "Explain this" | pi`，或把输出接进文件、管道。
+
+原因在于这种环境没有可交互的 TUI 和键盘输入，继续启动 interactive 只会卡在一个无法操作的界面上。显式的 `--mode rpc`、`--mode json` 排在这条规则之前，不会被非 TTY 判断改成 print。
+:::
+
+::: details 第 2 题 · RPC 的 stdin 属于协议
+RPC 把 stdin 当命令通道、stdout 当协议通道，不是普通 prompt 输入和日志输出。因此启动代码跳过 piped stdin 的自动 prompt，拒绝 `@file` prompt 参数，stdout 只写协议 JSONL，诊断信息改走 stderr。
+
+如果 stdin 被自动当 prompt 读走，后续命令就错位；如果普通日志混进 stdout，客户端按行解析 JSON 会立刻失败。RPC 的 prompt 必须由客户端通过协议命令发送。
+:::
+
+::: details 第 3 题 · trust 不是文件系统沙箱
+不能。trust 只决定是否加载项目级 `.pi/settings.json`、`.pi/extensions/`、项目 Skill、prompt template 和 context 文件，因为这些内容可能执行代码或改变模型行为；它不是文件系统沙箱。
+
+加载之后，工具和扩展都使用 Pi 进程的操作系统权限，`bash` 能否删除文件取决于当前用户权限。“信任此项目”不等于“Pi 能安全执行任意代码”，需要真正隔离时应使用容器、受限用户或只读挂载。
+:::
+
+::: details 第 4 题 · runtime 与单个 Session 的分工
+`createAgentSessionRuntime()` 是启动组合层：解析 cwd 与资源，创建 `SessionManager`、`ModelRuntime`/`Models`、`SettingsManager`、`ResourceLoader` 和工具注册表，再创建 `AgentSession`，并处理内置扩展、工具过滤、默认模型、初始 Session 事件等边界。
+
+`createAgentSession()` 只构造单个会话实例。分层的意义是把“创建一次会话”和“切换 / 新建 / fork 会话”分开：TUI 需要在不退出进程的情况下替换当前 Session，这正是 runtime 层存在的原因。
+:::
+
+::: details 第 5 题 · 为什么先写 Session header
+JSON 模式的输出被设计成可被程序消费的会话事件流，Session header 是这条流的元数据：`type`、`version`、`id`、`timestamp`、`cwd`。先写它，客户端在收到任何 entry 之前就知道这是哪个 Session、按哪个格式版本解释后续行。
+
+header 本身不是树节点，也不对应模型消息，而是对应磁盘 Session 文件的第一行。这样 JSON 输出与 Session 文件格式保持一致，消费者可以用同一套版本规则处理。
+:::
+
+::: details 第 6 题 · prompt response 只是命令确认
+RPC 的 prompt response 只表示命令被接受、排队或开始处理，不表示模型已经回答完。一次 `prompt` 在内部可能包含多个低层 run、自动重试、overflow 恢复和压缩后的再次请求。
+
+客户端必须继续读事件，并以 `agent_settled` 作为“不会自动继续”的信号；在 response 到达时就结束等待，会在重试或压缩发生前误报完成。
+:::
+
 ## 练习
 
 1. 用 `pi --print`、`--mode json` 和 `--mode rpc` 各启动一次，记录 stdout 与 stderr 的用途。

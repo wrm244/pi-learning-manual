@@ -272,6 +272,38 @@ node --test packages/tui/test/specific.test.ts
 4. 什么情况下可以测试内部调用次数？
 5. 为什么 Agent 测试应使用 faux provider？
 
+### 参考答案
+
+::: details 第 1 题 · 为什么不读真实用户目录
+Pi 会读取 `~/.pi/agent/settings.json`、`sessions/`、`mcp-auth.json` 等。测试若用真实 HOME，会读到开发者的凭据和已有 Session，结果依赖机器状态、无法复现，甚至触发真实 Provider 请求和计费。
+
+所以仓库的 `test.sh` 会创建临时 HOME 并清空大部分环境变量；不要绕过隔离脚本去跑需要环境的测试。
+:::
+
+::: details 第 2 题 · `deepEqual` 与 `equal`
+`equal` 比较的是值本身（严格模式下规则更严），适合原始类型；`deepEqual` 递归比较对象和数组的结构与内容。
+
+比较两个对象时用 `equal` 只看引用，几乎永远不相等，应该用 `deepEqual`。新代码通常导入 `node:assert/strict`，采用更严格的比较规则。
+:::
+
+::: details 第 3 题 · 异步测试为什么必须 `await`
+不 `await` 时测试函数立刻返回，断言还没执行完，测试就被判定通过；失败可能变成未处理的 rejection，或在下一个测试里才爆出来。
+
+`expect(runOnce()).resolves.toBe(...)` 这种写法同样漏了 `return` 或 `await`。异步测试要 `async` + `await`，取消场景用 `await expect(promise).rejects.toThrow()` 等取消真正完成。
+:::
+
+::: details 第 4 题 · 何时可以测内部调用
+默认不测。内部实现可以重构，调用次数不是行为契约，写死“调用了某个 helper 三次”会让无害重构变红。
+
+只有调用次数或顺序本身就是外部契约时才测：事件序列、去重、重试次数、必须只执行一次的外部副作用。即便如此也应优先断言可观察结果。
+:::
+
+::: details 第 5 题 · 为什么用 faux provider
+真实模型不确定、要付费、可能限流，测试会又慢又 flaky。faux provider 生成可预测的响应，让测试聚焦于 Pi 自己的编排：请求消息如何组装、工具调用如何执行、事件顺序、错误/取消/重试如何处理。
+
+验证的是 Agent 的行为契约，而不是某个模型今天会回答什么。`packages/coding-agent/test/suite/` 的 harness 就是这样做的。
+:::
+
 ## 练习
 
 1. 给 `parseJsonLine` 增加“空行返回 `undefined`”测试，并故意改坏实现确认测试失败。

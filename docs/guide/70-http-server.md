@@ -404,6 +404,72 @@ curl -i -X POST http://127.0.0.1:3000/api/runs \
 5. 用 `curl` 发一个不完整的 JSON，确认返回 `400 invalid_json` 而不是 `500`。
 6. 解释为什么 SSE 和 WebSocket 会让 `server.close()` 长时间不返回。
 
+### 参考答案
+
+::: details 第 1 题 · 列表接口与 limit 上限
+在 `/api/runs` 分支里先按方法分派：`POST` 走原来的创建逻辑，`GET` 返回列表，其他方法回 `405` 并带 `Allow: GET, POST`。
+
+```js
+const raw = Number(url.searchParams.get("limit") ?? 20);
+const limit = Math.min(Math.max(Number.isFinite(raw) ? raw : 20, 1), 100);
+sendJson(response, 200, { items: [...runs.values()].slice(0, limit) });
+```
+
+验证：`curl -i 'http://127.0.0.1:3000/api/runs?limit=1000'` 最多返回 100 条；`limit=abc` 落到默认值；`PUT` 得到 `405` 和 `allow` 头。注意 `Number("abc")` 是 `NaN`，必须兜底。
+:::
+
+::: details 第 2 题 · 413 与错误映射
+`readJson()` 在累计 `size > MAX_BODY_BYTES` 时抛出带 `status: 413`、`code: "payload_too_large"` 的错误，外层 `catch` 读取 `error.status` 与 `error.code`，用 `sendJson` 返回结构化 JSON，而不是让异常冒泡成连接重置。
+
+验证时用大请求体：
+
+```bash
+node -e 'process.stdout.write(JSON.stringify({message:"x".repeat(70000)}))' > /tmp/big.json
+curl -i -X POST http://127.0.0.1:3000/api/runs \
+  -H 'content-type: application/json' --data-binary @/tmp/big.json
+```
+
+应看到 `413`、`content-type: application/json` 和 `payload_too_large`。生产环境还应在反向代理层限制请求体，但应用内部的上限不能省。
+:::
+
+::: details 第 3 题 · request-id 贯穿日志
+在 `handleRequest` 入口生成 `const requestId = randomUUID()`，把它放进响应头，并在错误路径写入同一 ID：
+
+```js
+const requestId = randomUUID();
+response.setHeader("x-request-id", requestId);
+// ...
+console.error(JSON.stringify({ requestId, status, error: error.name }));
+sendJson(response, status, { error: code, message });
+```
+
+关键是同一个值既返回给客户端，又进入服务端日志，用户报错时可以用它检索。`sendJson` 会 `writeHead`，所以要在它之前 `setHeader`，或把 `x-request-id` 作为 `headers` 参数传入。
+:::
+
+::: details 第 4 题 · headersSent 前后的差别
+`headersSent === false` 时还没有发送状态行，`catch` 可以调用 `sendJson(response, 500, { error, message })`，客户端收到完整 JSON 错误。
+
+一旦 `headersSent === true`（例如已经 `writeHead` 或流式写出部分内容），再 `writeHead` 会抛错，也不能再写一个普通 JSON 错误；正确做法是 `response.destroy(error)` 中断连接，或发送协议允许的错误事件。观察方法：让 handler 先写一小段再抛错，客户端会看到连接被中止而不是合法的 500 响应。这就是为什么错误处理要先判断 `headersSent`。
+:::
+
+::: details 第 5 题 · 400 与 500 的分界
+`readJson()` 在 `JSON.parse` 失败时抛出 `status: 400`、`code: "invalid_json"` 的错误；外层 catch 用 `Number.isInteger(error.status) ? error.status : 500` 取状态码，所以它是客户端错误，返回 400，且 `message` 可以原样给出。
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/runs \
+  -H 'content-type: application/json' \
+  --data '{"message":'
+```
+
+应得到 `400` 和 `{"error":"invalid_json",...}`。如果它变成 500，说明错误没有携带 `status`，或 catch 把所有异常都当成内部错误；这会让客户端无法区分“请求写错了”和“服务端坏了”。
+:::
+
+::: details 第 6 题 · 长连接阻塞 close
+`server.close()` 的语义是停止接受新连接，并等待已有连接自然结束；它不会主动结束 SSE、WebSocket、定时器或后台任务。
+
+SSE 和 WebSocket 是长期连接，只要客户端不关闭、服务端也不发结束信号，连接就一直占用，回调永远不触发，`close()` 自然长时间不返回。正确关闭要：先标记 shutting down、`server.close()`、`server.closeIdleConnections()`，主动向 SSE/WebSocket 发送结束事件或关闭帧，取消后台 run，再用宽限期定时器兜底调用 `closeAllConnections()`；定时器要 `unref()`，避免自己阻止进程退出。
+:::
+
 ## 下一章
 
 下一章开始加入身份和权限：API key、cookie session、CSRF、输入校验和限流。

@@ -249,6 +249,38 @@ console.log(fileURLToPath(url));
 4. 为什么路径安全判断不能只比较字符串？
 5. Pi 为什么集中管理资源路径 helper？
 
+### 参考答案
+
+::: details 第 1 题 · join 与 resolve
+`join` 只按当前平台的分隔符把片段连起来并规范化，结果可以是相对路径：`join("a", "b")` 得到 `a/b`。`resolve` 从右向左处理，直到拼出绝对路径；没有绝对片段时以 `process.cwd()` 为起点，所以 `resolve("a", "b")` 得到 `<cwd>/a/b`。
+
+结论：只想组合路径用 `join`，需要一个绝对路径用 `resolve`。不要用 `join(process.cwd(), "x")` 手工模拟 `resolve`，那样会绕过分隔符和 `..` 的规范化。
+:::
+
+::: details 第 2 题 · import.meta.url 不是路径
+`import.meta.url` 是 `file:` URL，不是文件系统路径：它带 `file://` 前缀，且含百分号编码（空格会变成 `%20`）。直接把它传给 `readFile` 会得到一个不存在的路径。
+
+正确做法是用 `node:url` 的 `fileURLToPath(import.meta.url)` 转换，反方向用 `pathToFileURL`。不要用正则删掉 `file://`，编码和平台差异会让手动替换出错。
+:::
+
+::: details 第 3 题 · URL 编码对路径的影响
+URL 的 `pathname` 保留百分号编码：`new URL("http://localhost:3000/files/a%20b.txt").pathname` 仍是 `/files/a%20b.txt`，要 `decodeURIComponent` 才得到真实的 `a b.txt`。
+
+所以把 URL 当路径直接用会打不开文件，把带空格或中文的路径裸拼进 URL 又会得到非法 URL。解码之后仍不能直接信任，`..`、编码过的分隔符和符号链接都可能绕过简单拼接，访问前要规范化和边界检查。
+:::
+
+::: details 第 4 题 · 为什么不能只比较字符串
+字符串比较经不起路径的等价形式：`"/tmp/project" === "/tmp/project/"` 是 `false`，而指向同一个目录。还有 `.`/`..`、重复分隔符、Windows 的大小写不敏感和不同分隔符。
+
+更隐蔽的是符号链接：表象路径在允许的目录里，`realpath` 之后可能指向目录外部。因此安全判断要先 `resolve`/`normalize` 再比较（Pi 用 `packages/coding-agent/src/utils/paths.ts` 的 `resolvePath`、`normalizePath`、`pathsEqual`），必要时再解析 symlink。
+:::
+
+::: details 第 5 题 · 为什么集中管理资源路径
+同一份代码可能运行在源码 checkout、npm 安装后的 `node_modules`、standalone binary 或不同平台的打包目录里，包资源相对谁并不是固定的。
+
+`src/config.ts` 在模块开头把 `import.meta.url` 转成 `__filename` / `__dirname` 一次，业务代码通过它的 helper 取资源，就不会各处重复这段转换、也不会写出行为不一致的路径。如果改用相对 `process.cwd()` 的路径，用户从其他目录启动 `pi` 时就会找不到资源。
+:::
+
 ## 练习
 
 1. 比较 `join("/tmp", "a", "..", "b")` 与 `resolve("/tmp", "a", "..", "b")` 的结果。

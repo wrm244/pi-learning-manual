@@ -435,6 +435,44 @@ flowchart TB
 5. `openProcess()` 为什么比 `openTerminal()` 更适合 MCP server？
 6. 在哪些情况下一个远端子进程可能逃出进程组清理？
 
+### 参考答案
+
+::: details 第 1 题 · 同步行与 shell 噪声
+SSH 启动 shell 时，用户的 shell 配置文件可能先打印 banner 等内容，客户端不能把 stdout 的第一个字节当作协议数据。daemon 因此先写一行 `PI-ENV <token>\n`，客户端丢弃这行之前的所有输出，之后才按 frame 解析。
+
+`<token>` 同时验证对端确实是用预期 token 启动的 daemon。少了同步行，任何启动脚本输出都会让 frame 解码错位；少了 token，客户端无法区分“连到了错误的进程”和“收到了合法响应”。
+:::
+
+::: details 第 2 题 · 连接层与执行环境分工
+`Connection` 管理到 daemon 的一条字节流：它可以用 `command` 启动 `pi-env serve --token <hex>`，也可以用 `transport` 接入任意双向字节通道，并负责 framing、取消、ping、断线和新 daemon 启动；关闭时只结束自己启动的资源。
+
+`RemoteExecutionEnv` 实现 Durable 的 `ExecutionEnv`，把上层的文件与命令 API 翻译成 daemon 请求，并带上 `id` 与 `cwd`。工具代码只面向 `ExecutionEnv`，不需要知道目标是本机 `NodeExecutionEnv` 还是远端。
+:::
+
+::: details 第 3 题 · abort 与进程组清理
+只停止读取输出，远端进程仍在跑：它可能继续写文件、占用 GPU，`bash -c 'tool & wait'` 留下的子进程也会变成孤儿。因此普通 `exec` 被 abort 时，客户端向 daemon 发 `cancel(request id)`，daemon 杀掉整个进程组，请求以 `aborted` 结束。
+
+这与 `{ mode: "kill" }` 不同：后者杀进程但按被杀死进程的退出状态完成。kept terminal 又是另一回事，取消 attachment 只表示断开观察。
+:::
+
+::: details 第 4 题 · 保留终端的重放窗口
+holder 进程持有 PTY，保存最后 4 MiB 输出和绝对字节 offset。客户端断线或 `detach` 后，可以用 `attachTerminal(from offset)` 重放这段时间的输出并继续接收实时数据，多个 attachment 互不干扰。
+
+它解决的是“短暂离开后还能接上”的问题，而不是无限历史：超过保留窗口的旧输出会被跳过，客户端通过 offset 的跳跃知道发生了 gap。没有 offset，重连后无法区分重复输出和真正的新输出。
+:::
+
+::: details 第 5 题 · 协议进程为何不用 PTY
+MCP server 通过 stdin/stdout 交换 JSON-RPC，不需要终端 echo、行编辑、窗口大小或 ANSI 控制序列。`openProcess()` 给的是原始 stdin/stdout/stderr 管道，字节按原样传输，`onStdout` 直接喂给 parser。
+
+`openTerminal()` 面向人机交互：PTY 是字符设备，会回显输入、支持 resize，输出通常带控制序列，还涉及前台进程组。用 PTY 跑协议程序会污染数据流。process 的生命周期绑定当前请求，也符合 MCP server 的从属关系。
+:::
+
+::: details 第 6 题 · 逃出进程组的边界
+daemon 清理的前提是子进程仍在它创建的进程组里。Unix 上主动调用 `setsid()` 的程序会建立新会话、脱离原进程组，从而逃过 `kill` 进程组的清理；这是操作系统语义，不是 `pi-env` 的漏洞。
+
+此外，daemon 崩溃、连接被强行切断而 holder 也不存在时，普通命令可能遗留；kept terminal 则由 holder 继续持有，直到显式 `closeTerminal()` 或 holder 被杀。所以它接近 `dtach`/`tmux`，但不是绝对容器。
+:::
+
 ## 练习
 
 1. 用 `scanHostKey()` 和 `acceptHostKey()` 写一个“首次连接前人工确认 fingerprint”的流程伪代码。

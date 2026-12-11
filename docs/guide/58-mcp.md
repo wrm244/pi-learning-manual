@@ -274,6 +274,44 @@ read_mcp_resource
 4. 为什么不应当把 `npx` 命令写成 `"command": "npx -y some-server"`？
 5. 读取一个不存在资源的错误，应该表现成 tool result 还是让整个 Agent 崩溃？
 
+### 参考答案
+
+::: details 第 1 题 · 从配置到工具调用的链路
+链路分四段，扩展是中间人：`session_start` 时扩展读取 `~/.pi/agent/mcp.json`（项目级 `.pi/mcp.json` 需 trust 后才读），校验配置后 `new McpClient(...)`，再 `connect(transport)` 走 `initialize` 与 `tools/list` 拿到工具声明。
+
+扩展把这些声明注册成 `AgentTool`，名字为 `mcp__<server>__<tool>`。模型侧按 exposure 决定发现方式：`direct` 直接进工具声明，`deferred` 经 `tool_search` 下一轮声明，`codemode` 进 `tools.*` 命名空间。模型产生调用后，Agent 工具管线执行 `callTool()`，客户端发 `tools/call`，`CallToolResult` 被转换成 tool result。
+:::
+
+::: details 第 2 题 · 精确名与通配的优先级
+在 server 的 `toolExposure` 里写精确名与通配：
+
+```json
+{ "exposure": "codemode", "toolExposure": { "search": "direct", "delete_*": "hidden" } }
+```
+
+规则是精确名称优先于通配模式，多个通配都匹配时先出现的获胜。`hidden` 的工具仍会注册，但模型不声明也调用不到，因此“完全不可达”。
+
+要记住暴露模式只改变“如何被发现和调用”，不改变 Server 自身权限；`delete_repo` 的安全仍应靠 permission hooks 与 Server 侧鉴权，而不是靠 `hidden`。
+:::
+
+::: details 第 3 题 · codemode 为什么省上下文
+每一个直接声明的工具都要把完整名称、描述和参数 schema 放进**每一轮**模型请求。同时连多个 Server 时，这部分固定开销会反复计费，而且大部分工具在一轮任务里根本用不到。
+
+`codemode` 默认不声明工具，模型改为写一段 JavaScript 用 `tools.*` 调用，只有脚本最终输出回到上下文，中间的大结果留在沙箱里被过滤汇总。代价是模型要先会写脚本，所以小工具集用 `direct` 更直接。
+:::
+
+::: details 第 4 题 · command 不是 shell 字符串
+stdio 配置里 `command` 是可执行文件，`args` 是参数数组，Pi 不经过 shell 直接 spawn。写成 `"command": "npx -y some-server"` 时，整串会被当成一个可执行文件名去找，启动直接失败。
+
+正确写法是 `"command": "npx", "args": ["-y", "some-server"]`。同理，`|`、`&&`、通配符都不会被 shell 解释；确实需要 shell 行为时应由 Server 自己处理，而不是把整条命令塞进 `command`。
+:::
+
+::: details 第 5 题 · 错误应回到模型而不是崩溃
+资源不存在属于一次工具调用的业务失败。正确做法是返回 `isError: true` 的 tool result，让模型看到错误文本并决定换路径或向用户说明；直接抛到进程层会让整个 Agent 崩掉，用户丢失上下文。
+
+MCP 连接层只对部分网络错误和 408、429、5xx 做有限重试，工具调用本身可能产生副作用，不能盲目重放。把失败降级成结果、把“是否重试”留给模型和调用方，是这套设计的默认分工。
+:::
+
 ## 下一章
 
 下一章进入 Codemode：模型不再逐个调用工具，而是生成一段 JavaScript，在隔离的 QuickJS 中组合多个工具调用。

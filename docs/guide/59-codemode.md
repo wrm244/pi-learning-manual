@@ -286,6 +286,71 @@ flowchart TD
 4. 设计一个只保存游标的小状态流程，解释脚本失败时为什么不能保留游标。
 5. 解释 `tools.read` 与 Node `fs.readFile` 的权限差别。
 
+### 参考答案
+
+::: details 第 1 题 · 按 type 统计 JSONL
+脚本当 async 函数体执行，支持顶层 `await`，返回值会作为文本 item：
+
+```js
+const raw = await tools.read({ path: "events.jsonl" });
+const counts = {};
+for (const line of raw.trim().split("\n")) {
+  if (!line) continue;
+  const { type } = JSON.parse(line);
+  counts[type] = (counts[type] ?? 0) + 1;
+}
+return Object.entries(counts)
+  .sort((a, b) => b[1] - a[1])
+  .slice(0, 10);
+```
+
+要点是 `slice(0, 10)` 必须发生在沙箱内：只把十项结果交回模型，原始行数不影响上下文。
+:::
+
+::: details 第 2 题 · 为什么不要直接 return 大文件
+`return` 的值会成为结果文本进入模型上下文。`return await tools.read({ path: "huge.log" })` 等于把整个日志塞进上下文，可能直接耗尽窗口，也让脚本里本可以做的过滤白白浪费。
+
+正确做法是在沙箱内解析、过滤、计数，只返回摘要或前 N 条。输出上限（文本加图片 16,777,216 字符）是硬保护线，不是推荐用量；真正的收益来自“中间结果不进模型”。
+:::
+
+::: details 第 3 题 · 用 allSettled 保留失败原因
+`tools.read` 失败会 reject 一个 `Error`，`Promise.all` 会让整体短路，因此用 `allSettled`：
+
+```js
+const paths = ["a.txt", "b.txt", "c.txt"];
+const results = await Promise.allSettled(
+  paths.map((path) => tools.read({ path })),
+);
+return results.map((r, i) => ({
+  path: paths[i],
+  ok: r.status === "fulfilled",
+  value: r.status === "fulfilled" ? r.value : undefined,
+  reason: r.status === "rejected" ? String(r.reason) : undefined,
+}));
+```
+
+`String(r.reason)` 保留错误文本，模型才能判断是路径错、权限拦截还是参数无效。
+:::
+
+::: details 第 4 题 · 游标状态与失败不提交
+流程是“读游标 → 处理一页 → 写回新游标”：
+
+```js
+const cursor = (await load("cursor")) ?? 0;
+const page = await tools.read({ path: `data/${cursor}.json` });
+await store("cursor", cursor + 1);
+return { cursor, size: page.length };
+```
+
+`store()` 的写入只有在脚本**成功结束**时才保留——每个成功写入的脚本追加一个 `codemode-store` entry。脚本抛错时这次写入不落盘，游标停在上次成功的位置，重试会重新处理同一页；若失败也提交游标，这一页数据就被永久跳过。
+:::
+
+::: details 第 5 题 · tools.read 与 fs.readFile 的权限差别
+沙箱里没有 `require`、`import`、Node API 和文件系统，只有标准 JavaScript、`tools`、`store`、`models` 等注入对象。`tools.read` 是走 Agent 工具管线的调用：经过权限 hooks、暴露策略与参数校验，返回文本或 image block，过大时还会截断并把完整内容写到临时文件。
+
+`fs.readFile` 需要 Node 运行时和真实文件描述符，在 QuickJS 里根本不存在；即使存在，它也绕过工具权限，等于让脚本直接读任意路径。所以“脚本能读文件”是工具替它读，不是沙箱有文件权限。
+:::
+
 ## 下一章
 
 下一章看 TUI：Agent 的事件如何变成终端里的消息流、编辑器、状态栏和差分渲染。

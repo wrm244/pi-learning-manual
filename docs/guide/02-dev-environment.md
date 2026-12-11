@@ -254,6 +254,39 @@ Node 版本低于要求。升级到 `22.19.0` 或更高。
 4. stdin 不是 TTY 时，Pi 默认进入什么模式？
 5. 项目 trust 能保证扩展安全吗？
 
-## 下一章
+### 参考答案
 
+::: details 第 1 题 · 安装为何要跳过生命周期脚本
+因为第三方依赖的 `postinstall` 等生命周期脚本会以你的用户身份执行任意命令。仓库规则因此要求 `npm install --ignore-scripts`，把“装包”和“执行脚本”分开。
+
+显式安装更安全：真的需要某个脚本时，先读它做什么，再单独运行。已有完整 `node_modules` 时不必每次重装，依赖变化时再执行即可。
+:::
+
+::: details 第 2 题 · 构建与检查各自产出什么
+`npm run build` 按固定拓扑顺序构建各包，产出 `dist/*.js` 与 `dist/*.d.ts`，供测试、示例、RPC client 和发布使用。
+
+`npm run check` 运行 Biome、依赖检查、导入检查、安装锁检查、TypeScript 检查和浏览器 smoke 检查，只做分析，不生成 `dist`。
+
+两者不能互相替代：构建成功不代表类型检查通过，类型检查通过也不代表运行正确。纯文档改动通常不需要跑 `check`。
+:::
+
+::: details 第 3 题 · 为何不能直接跑 npm test
+因为仓库可能包含依赖环境变量的 e2e 测试，甚至访问网络或真实 Provider，随意运行会触发付费请求、污染工作区。规则是：除非明确要求，不跑 `npm test`，也不直接跑完整 vitest 套件。
+
+替代做法：非 e2e 用根目录的 `./test.sh`；单个测试在包根目录用 `node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run test/specific.test.ts`；`packages/tui` 用 `node --test test/specific.test.ts`。先跑与当前章节相关的最小测试。
+:::
+
+::: details 第 4 题 · 非 TTY 时的默认模式
+进入 print 模式。`packages/coding-agent/src/main.ts` 的 `resolveAppMode()` 先判断 `--mode rpc` 和 `--mode json`，然后 `parsed.print || !stdinIsTTY || !stdoutIsTTY` 为真就返回 `"print"`，否则返回 `"interactive"`。
+
+所以把输出重定向到文件时不要在交互界面上等待，直接写 `pi --print "Summarize this repository" > answer.txt`；需要机器可读事件流时显式使用 `--mode json`。
+:::
+
+::: details 第 5 题 · trust 与沙箱的区别
+不能。信任只决定是否加载项目 `.pi/settings.json`、项目扩展和资源，不改变进程权限。
+
+信任之后，项目扩展和内置工具都以 Pi 进程的操作系统权限运行，能读写文件、启动子进程、访问网络。信任回答的是“你是否接受这段代码以你的身份执行”，不是“代码被限制在沙箱里”。只在你理解来源时信任项目；不确定时先读扩展代码，或在隔离环境中运行。
+:::
+
+## 下一章
 先读 [第 3 章 终端、命令与读代码的起步方法](03-terminal-and-reading-code.md)，把命令、工作目录、stdout/stderr、退出码和报错阅读方式练熟。之后进入 [第 10 章 JavaScript 运行模型](10-js-runtime.md)。

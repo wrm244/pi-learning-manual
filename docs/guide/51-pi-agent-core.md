@@ -383,6 +383,48 @@ flowchart TD
 5. 为什么 `terminate: true` 必须整个批次一致？
 6. `waitForIdle()` 和 `abort()` 分别做什么？
 
+
+### 参考答案
+
+::: details 第 1 题 · 低层 run 与会话稳定
+`agent_start` / `agent_end` 是 `Agent` 低层 run 的边界，只覆盖模型请求、工具执行和 turn 调度。`agent_start` 表示这次 run 开始，`agent_end` 表示本次 run 不再发 Agent Loop 事件，但**不代表所有自动工作结束**。
+
+`agent_settled` 属于会话层，表示 Pi 不会自动继续当前工作：自动重试、overflow Compaction、steering / follow-up 队列和扩展的 settle 阶段都处理完了。低层 Agent 不知道这些后续工作，判断“可以恢复输入”必须等 `agent_settled`。
+:::
+
+::: details 第 2 题 · 两个转换的位置
+两者都在每个 Provider 请求前运行，顺序是 `prepareRequest` → `transformContext` → `convertToLlm` → 发请求：
+
+- `transformContext(messages, signal)` 可选，返回新的 `AgentMessage[]`，用于只保留最近 N 条、插入检索上下文、把旧工具结果换摘要、按窗口裁剪。
+- `convertToLlm(messages)` 必需，丢弃 UI-only 消息，把自定义角色转成 `system` / `user` / `assistant` / `toolResult`，并保证 tool call 与 tool result 仍能配对，产出 `Message[]`。
+
+两者都不能抛错或拒绝，否则调用方可能只看到半截 run。
+:::
+
+::: details 第 3 题 · 已开始但尚未执行
+工具 preflight 是串行的：查找工具、解析并校验参数、发 `tool_execution_start`、运行 `beforeToolCall`，之后才真正调用 `execute()`。`beforeToolCall` 正好位于这个缝隙里，所以它能看到“工具已经宣布开始”，但副作用还没有发生。
+
+它返回 `{ block: true, reason?, terminate? }` 就能阻止执行，因此适合权限控制、危险命令确认和路径保护。放到 `afterToolCall` 就晚了，文件可能已经被写。
+:::
+
+::: details 第 4 题 · 何时强制顺序
+默认是并行执行允许的工具；但只要批次中**任一工具声明 `executionMode: "sequential"`**，整批就改为顺序执行。这是批次级属性，不是只影响那一个工具：因为后续工具可能依赖前一个的结果或共享状态。
+
+另外，preflight 本身总是串行的，并行只发生在实际执行阶段。最终 toolResult 消息仍按 assistant 源顺序排列，与完成顺序无关。
+:::
+
+::: details 第 5 题 · 终止必须是整批共识
+`terminate: true` 的语义是“不需要再自动发一次 follow-up 模型请求”。只有一批最终工具结果**全部**带 `terminate: true` 时才能跳过请求；只要有一个不是，就必须继续。
+
+混合批次强行终止会漏掉未完成工作：例如一个工具报告“完成”，另一个报告“还有数据”，此时结束 run，模型就再也没机会处理剩余结果。只有所有结果都明确表示无需模型继续时，跳过才是安全的。
+:::
+
+::: details 第 6 题 · 取消与等待空闲
+`abort()` 是**主动取消**：通知当前 Provider 请求中止，触发工具的 kill/取消路径，使当前 run 走向 `aborted` 结束。它不负责等待所有收尾完成。
+
+`waitForIdle()` 不取消任何工作，只等到 Agent 不再流式、队列和事件处理都结束，更适合测试和有序关闭。收到 SIGINT 的常见顺序是：先 `abort()`，再 `waitForIdle()`，最后释放资源；只 abort 就退出可能丢失尚未写完的 Session 或临时文件。
+:::
+
 ## 练习
 
 1. 列出 `Agent` 实例保存的状态，区分消息、工具、队列和订阅者。

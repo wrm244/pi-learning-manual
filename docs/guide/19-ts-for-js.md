@@ -367,6 +367,38 @@ print({ role: "user", text: "hello" });
 4. 为什么 `Static<typeof schema>` 能减少类型漂移？
 5. 为什么来自 HTTP 或 JSON 的数据仍然需要运行时校验？
 
+### 参考答案
+
+::: details 第 1 题 · 类型擦除
+不会。类型标注在运行前被擦除，Node 执行的是去掉类型语法的 JavaScript：`function add(a: number, b: number): number` 运行时就是 `function add(a, b)`。
+
+因此类型不能替代运行时校验，错误的 JSON 数据仍能进入内存。Pi 还要求 strip-only 可擦除语法，禁止 `enum`、参数属性、`namespace`、`import =`、`export =` 这类需要生成 JavaScript 的写法。
+:::
+
+::: details 第 2 题 · unknown 与 any
+`unknown` 表示“类型未知，使用前必须收窄”：要先 `typeof`、`instanceof`、`Array.isArray` 等检查，才能访问字段或调用方法。`any` 则关闭类型检查，`input.anything.works()` 也能通过编译，错误被推迟到运行时。
+
+Pi 的规则是除非绝对必要不用 `any`；来自工具结果、扩展元数据、模型输出的数据用 `unknown` 加校验或显式泛型处理。
+:::
+
+::: details 第 3 题 · 可辨识联合收窄
+每个分支都有一个字面量 `type` 字段（`"text"`、`"toolCall"`）。先 `switch (block.type)` 或 `if` 判断判别字段，TypeScript 会把类型收窄到对应接口，之后访问该分支的 `text` 或 `name` 才是类型安全的。
+
+不要用 `"text" in block` 绕过已经由类型系统建模的联合，也不要用 `as` 强行断言。Pi 的消息、事件和 Session entry 都使用这个模式。
+:::
+
+::: details 第 4 题 · schema 到类型
+`Type.Object({...})` 是运行时校验用的 schema，`Static<typeof readSchema>` 从同一份 schema 推导静态类型。参数校验和 TypeScript 类型因此只有一个来源，不会出现“schema 改了、类型没改”的两套定义漂移。
+
+实际代码在 `packages/coding-agent/src/core/tools/read.ts` 和 `packages/schema/src/index.ts`。改 schema 时类型自动同步，编译器也会提示受影响的调用方。
+:::
+
+::: details 第 5 题 · 外部数据校验
+类型检查发生在代码运行前，HTTP 响应、JSON 文件、CLI 参数和模型输出到达时，TypeScript 已经不在场，只能声明“我希望它是什么”。
+
+`as SomeType` 只是让编译器相信你，不会在运行时转换值；字段缺失、类型不符仍会在用户现场炸出 `Cannot read properties of undefined`。所以要在信任边界检查字段、类型和范围，再进入内部逻辑。
+:::
+
 ## 练习
 
 1. 为 `Message` 写一个 `user | assistant` 的可辨识联合，并实现 `renderMessage`。

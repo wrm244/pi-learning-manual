@@ -603,6 +603,85 @@ stdio Server 的规范关闭流程通常从关闭 stdin 开始。Server 应处�
 5. 给 Server 加一个 100 KB 的输出上限，并返回截断提示。怎样保证 `structuredContent` 与文本一致？
 6. 画出一个远程 MCP Server 的信任边界，标出数据离开本机的位置。
 
+### 参考答案
+
+::: details 第 1 题 · 请求与通知的响应规则
+`initialize` 带 `id`，是请求：客户端要靠这个 `id` 关联 `protocolVersion`、`capabilities`、`serverInfo`，不回就会超时，握手失败。`notifications/initialized` 没有 `id`，是通知，只表示“客户端已准备好”，Server 不回答。
+
+如果对通知也回响应，客户端会收到一个没有对应请求的 `id`，或把这条响应误当成某个请求的结果，破坏 JSON-RPC 的请求关联。协议规定通知“不需要响应”，正是为了避免这种歧义。
+:::
+
+::: details 第 2 题 · 改造工具名与结果字段
+需要改四处：`tools` 数组里的 `name`、`title`、`description`（只读注解的语义仍成立），`inputSchema` 仍只要求 `text`；`handleRequest` 中 `tools/call` 的 `name !== "word_count"` 判断和错误文案；统计函数 `countText` 改成 `countLines`，返回 `{ lines }`；结果里 `content[0].text` 用 `JSON.stringify({ lines })`，`structuredContent` 同步为 `{ lines }`。`instructions` 文案也应同步。
+
+`tools/list` 直接返回同一个数组，因此不需要另改——这也是把 schema 和 `name` 放在同一份声明里的好处。
+:::
+
+::: details 第 3 题 · 订单查询 schema 设计
+```json
+{
+  "type": "object",
+  "properties": {
+    "orderId": { "type": "string", "minLength": 6, "maxLength": 32 },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+    "includeItems": { "type": "boolean" }
+  },
+  "required": ["orderId"],
+  "additionalProperties": false
+}
+```
+
+范围约束给 `limit`（1–50）和 `orderId` 的长度、格式，避免模型猜参数或一次拉回过多数据。参数类型或格式错误属于协议问题，返回 `-32602`；订单不存在、无权查看、上游超时属于业务失败，返回 `result` 并置 `isError: true`，让模型能看到细节。认证失败不能伪装成成功结果。
+:::
+
+::: details 第 4 题 · stdout 与协议帧冲突
+stdio 客户端把 stdout 当成 JSON-RPC 帧流：每个完整消息一行，逐行 `JSON.parse`。`console.log("debug")` 写出的是非 JSON 文本行，解析失败会返回 `-32700`；如果它与真正的消息交错，还可能把一条 JSON 拆成两段，于是表现为“随机”失败——取决于输出时机。
+
+所以诊断一律写 stderr，例如 `console.error("server started")`。stderr 也可能被客户端收集，同样不能打印 token、完整用户输入或连接串。
+:::
+
+::: details 第 5 题 · 输出截断与结果一致
+先构造完整 `payload`，再按**最终要发送的那份 JSON** 的字节数循环收缩；`truncated` 和 `notice` 本身也要计入，不能只判断原始结果。
+
+```js
+const LIMIT = 100 * 1024;
+let payload = await buildResult();
+let text = JSON.stringify(payload);
+
+while (Buffer.byteLength(text) > LIMIT && payload.items?.length) {
+  payload = {
+    ...payload,
+    items: payload.items.slice(0, Math.ceil(payload.items.length / 2)),
+    truncated: true,
+    notice: "输出已截断，请缩小查询范围",
+  };
+  text = JSON.stringify(payload);
+}
+
+if (Buffer.byteLength(text) > LIMIT) {
+  text = JSON.stringify({
+    truncated: true,
+    notice: "结果过大，已省略明细，请缩小查询范围",
+    items: [],
+  });
+}
+
+sendResult(id, {
+  content: [{ type: "text", text }],
+  structuredContent: JSON.parse(text),
+  isError: false,
+});
+```
+
+关键是让 `text` 和 `structuredContent` 从**同一个字符串**派生：`JSON.parse(text)` 保证两边完全一致。只切一次 `items` 不够，因为 20 条仍可能超过 100 KB，提示字段也会增加字节；循环到最终序列化结果达标，并为“其他字段本身过大”准备只含提示的回退结果。
+:::
+
+::: details 第 6 题 · 远程 MCP 信任边界
+信任边界在 transport 出口：本机 Pi 进程 → HTTPS JSON-RPC → 远程 Server → 远端数据与凭据。工具参数（可能含用户数据）在发出 `tools/call` 时离开本机，返回的 `content` 则进入模型上下文。
+
+要标出的位置：参数跨越网络处、Server 访问远端数据库或 API 处、结果回流到模型处。结论是注解（`readOnlyHint` 等）不是强制权限，连接外部 Server 等于引入代码；发送前要脱敏，凭据取下限。
+:::
+
 ## 下一章
 
 下一章把服务端代码真正部署出去：构建产物、包入口、环境变量、健康检查、优雅退出和反向代理。

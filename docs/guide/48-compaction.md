@@ -436,6 +436,57 @@ rg -n "DEFAULT_COMPACTION_SETTINGS|keepRecentTokens|findCutPoint|firstKeptEntryI
 6. overflow 恢复失败后，`context_edit` omission 会怎样？
 7. 为什么摘要不能代替精确文件读取？
 
+
+### 参考答案
+
+::: details 第 1 题 · 原始记录不会被删除
+不会。Compaction 只往 Session 文件末尾追加一条 `compaction` entry（含 `summary`、`firstKeptEntryId`、`tokensBefore` 等），改变的是**下一次模型请求看到的投影**，不是文件本身。
+
+因此压缩后原始 JSONL 仍可审计，UI 仍能展示完整历史，计费统计仍保留，扩展仍可搜索被摘要的旧内容；只有发给 Provider 的上下文变短。这也是“Session 与模型上下文分离”的直接体现。
+:::
+
+::: details 第 2 题 · 预防与恢复
+- `threshold`：投影上下文的估算 Token 超过 `contextWindow - reserveTokens` 时主动压缩，属于**提前预防**。通常发生在工具结果追加后、下一次请求前，当前回复已经完成，不需要重试该回复。
+- `overflow`：Provider 已经返回上下文溢出错误，或出现可恢复的 `stopReason: "length"`，属于**请求失败后的恢复**。压缩成功后会重新发起请求，最多尝试一次 compact-and-retry。
+
+前者避免失败，后者补救失败；把 overflow 当普通重试去原样重发，只会再次溢出。
+:::
+
+::: details 第 3 题 · 不能切在 toolResult
+工具结果必须和发起它的 tool call 成组出现。切在 toolResult 上会产生两种坏结构：只保留结果，模型不知道它对应哪个调用；只保留调用，模型会以为工具还没执行，转而追问一个其实已有答案的工具。
+
+合法切点是 user、assistant、bash execution、`custom_message` / `branch_summary`。在带工具调用的 assistant 上切时，其后续 toolResult 要随保留区一起留下，实现会向前或向后调整边界来保证结构完整。
+:::
+
+::: details 第 4 题 · 从上次 kept boundary 继续
+第二次压缩不能只看“上一次 compaction entry 之后新增的内容”，因为上一次保留下来的原文本身也可能再次超预算。若直接从 compaction entry 之后开始，先前保留的那段消息会在第二次压缩时被无故跳过，信息突然丢失。
+
+Pi 的做法是从上一次的 `firstKeptEntryId` 开始收集“保留原文 + 新增内容”再生成摘要。若该 kept entry 在当前路径找不到，回退到上一个 compaction 后的下一条可用 entry；retain-none 压缩则把自身 ID 写入 `firstKeptEntryId`，表示没有旧原文可保留。
+:::
+
+::: details 第 5 题 · 两个预算参数
+- `reserveTokens`（默认 16384）：给模型输出和 token 估算波动留出的保护带。阈值判断用的是 `contextTokens > contextWindow - reserveTokens`，所以它决定**什么时候开始压缩**。
+- `keepRecentTokens`（默认 20000）：压缩时从最新消息向前累计，尽量保留多少 Token 的原文，它决定**切点落在哪里**。
+
+两者都是 Pi 的策略参数，不是模型的精确限制；可在 `~/.pi/agent/settings.json` 或项目 `.pi/settings.json` 调整。
+:::
+
+::: details 第 6 题 · 失败后的 omission
+overflow 恢复的顺序是：先保存失败的 assistant 消息，走完 `turn_end` 和 `agent_end`，再追加一条 `context_edit` 从投影中省略这次失败尝试，然后才请求 `session_before_compact`。如果压缩失败或被取消：
+
+- `context_edit` 的 omission **保留**，失败回复仍然不会污染下一次请求；
+- 不追加 `compaction`；
+- 不做自动内部重试，后续由 steering、follow-up 或用户操作决定。
+
+原始失败消息仍在文件里，审计和事件观察者能看到真实发生的事。
+:::
+
+::: details 第 7 题 · 摘要是有损的
+摘要由 LLM 生成，只保留目标、约束、进度、决策、下一步等结构，细节会被压缩甚至丢失。需要精确内容时，正确做法是让工具重新读取源文件或查询数据库，而不是依赖模型“记得摘要里写过”。
+
+Compaction 也不能代替业务数据库、精确搜索，或掩盖有 bug 的工具。把它当成“让上下文继续够用”的手段，而不是“永久保存所有旧细节”的机制；需要可检索的原始信息，Session 文件和外部存储才是来源。
+:::
+
 ## 练习
 
 1. 用 20 条消息构造一次压缩，标出保留消息和摘要覆盖范围。

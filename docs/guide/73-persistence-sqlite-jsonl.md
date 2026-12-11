@@ -305,6 +305,104 @@ Pi 的 SessionManager 使用 JSONL 保存对话树；Durable 同时提供 JSONL 
 5. 写出一个从 schema 版本 1 到 2 的迁移，并测试重复启动不会重复加列。
 6. 比较“保存整个对话数组”与“追加 entry 树”在分支场景下的代价。
 
+### 参考答案
+
+::: details 第 1 题 · 残行、空行与损坏行统计
+不能只靠 `readline` 判断末尾残行，因为它会去掉换行、不告诉你最后一行原本是否有 `\n`。可靠做法是读取全文，记录最后一个 `\n` 的位置，最后一段没有换行的算残行。
+
+```js
+const text = await readFile(path, "utf8");
+const lastBreak = text.lastIndexOf("\n");
+const body = text.slice(0, lastBreak + 1);
+for (const line of body.split("\n")) {
+  if (line === "") blank++;
+  else {
+    try { JSON.parse(line); ok++; }
+    catch { corrupt++; }
+  }
+}
+const tail = text.slice(lastBreak + 1); // tail 非空即残行
+```
+:::
+
+::: details 第 2 题 · 截断未提交残行
+找到最后一个完整换行并截断，保留其之前的内容：
+
+```js
+const text = await readFile(path, "utf8");
+const lastBreak = text.lastIndexOf("\n");
+if (lastBreak !== -1) {
+  await writeFile(path, text.slice(0, lastBreak + 1));
+}
+```
+
+要点：没有 `\n` 说明整个文件都没提交，应清空或拒绝继续；截断本身也可能崩溃，生产实现先写临时文件再 `rename`，或至少 `file.sync()`。这与恢复器规则一致——末尾无换行的残行视为未提交可安全丢弃，中间损坏必须报错。
+:::
+
+::: details 第 3 题 · 两张表的事务提交
+用 `DatabaseSync` 建两张表，事件表用 `(run_id, seq)` 做主键保证幂等，再在 `BEGIN IMMEDIATE` 中一次提交：
+
+```js
+import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync("data/app.db");
+db.exec(`PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, status TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS events (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    seq INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (run_id, seq)
+  ) STRICT;`);
+
+db.exec("BEGIN IMMEDIATE");
+try {
+  db.prepare("UPDATE runs SET status = 'done' WHERE id = ?").run("run-1");
+  db.prepare("INSERT INTO events (run_id, seq, payload) VALUES (?, ?, ?)")
+    .run("run-1", 1, JSON.stringify({ type: "done" }));
+  db.exec("COMMIT");
+} catch (error) {
+  db.exec("ROLLBACK");
+  throw error;
+}
+```
+
+`BEGIN IMMEDIATE` 尽早拿写锁，冲突在开始时就暴露，而不是等到 `COMMIT` 才发现。
+:::
+
+::: details 第 4 题 · 按状态查询走索引
+```sql
+CREATE INDEX IF NOT EXISTS idx_runs_status_created
+  ON runs(status, created_at);
+```
+
+状态单列区分度低（通常只有 `queued`、`running`、`done`、`failed` 几个值），把 `created_at` 放进同一索引，能让“按状态 + 时间排序”直接走索引，避免回表和额外排序。用 `EXPLAIN QUERY PLAN` 验证，目标输出应出现 `USING INDEX`，而不是 `SCAN runs`。索引也有写成本，不要给每个查询列都建。
+:::
+
+::: details 第 5 题 · 版本号驱动的幂等迁移
+```js
+function migrate(db) {
+  const { user_version: version } = db.prepare("PRAGMA user_version").get();
+  db.exec("BEGIN IMMEDIATE");
+  if (version < 1) {
+    db.exec("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;");
+  }
+  if (version < 2) {
+    db.exec("ALTER TABLE runs ADD COLUMN updated_at INTEGER");
+  }
+  db.exec("PRAGMA user_version = 2");
+  db.exec("COMMIT");
+}
+```
+
+重复启动时 `user_version` 已是 2，两个分支都跳过，所以不会重复加列。前提是版本号与结构变更在同一事务提交；已发布版本不可修改，否则新旧库结构会分叉。
+:::
+
+::: details 第 6 题 · 整数组与追加树的代价
+“保存整个对话数组”每次追加都要重写全部内容，代价 O(n)；分支时必须复制整份历史，两份数据各自增长，并发写还容易互相覆盖。
+
+Pi 的追加式 entry 树只写一条带 `id` 和 `parentId` 的记录，分支只是移动 `leafId`，旧记录不可变。代价移到读取端：恢复时要建立 `id -> entry` 映射、从 leaf 沿 `parentId` 回溯到 root、再反转成投影；文件也会持续增长，后期需要 snapshot、分段或改用 SQLite。Compaction 只改变模型投影，不删除原文。
+:::
+
 ## 下一章
 
 下一章进入 Worker、队列和进程隔离：把阻塞任务和不可信工作从主事件循环中移出去。

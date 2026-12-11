@@ -304,6 +304,38 @@ if (!response.write(`${JSON.stringify(event)}\n`)) {
 4. 为什么重连需要 sequence？
 5. 事件和 UI 视图为什么要分开？
 
+### 参考答案
+
+::: details 第 1 题 · 命令与完成的边界
+命令是“请求做某事”，可以被拒绝、排队或取消；事件是“已经发生的事实”。HTTP 请求体里的 `prompt` 是命令，`agent_start`、`message_update`、`agent_settled` 才是事件。
+
+Pi RPC 中 `prompt` 的 response 只表示命令被接受或已排队，真正完成要看 `agent_settled`。如果 `POST /prompt` 一直挂到 Agent 结束才返回，连接一断客户端就不知道工作是否继续、该从哪里恢复。所以命令响应要快速返回 `runId`，进度另走事件流。
+:::
+
+::: details 第 2 题 · JSONL 的流式优势
+JSONL 每行一个完整 JSON 对象，可以逐行写出，不必等整个数组构造完；消费者用 `readline` 逐行读取，边到边处理。日志和协议使用同一种格式，调试时可以直接看文件，追加写入也简单。
+
+它还能按 `sequence` 断点恢复。同一组事件可以复用于 HTTP SSE、RPC 的 stdin/stdout 和持久化日志，避免 TUI、Web、SDK 各自维护不同的事件模型。代价是每行必须自包含，不能依赖跨行状态。
+:::
+
+::: details 第 3 题 · settled 与各类结束事件的关系
+`turn_end` 只结算一轮模型请求及其工具调用，`agent_end` 只表示低层循环这次 run 结束；它们之后仍可能有自动重试、Compaction、steering/follow-up 队列、扩展任务或 `agent_end` 的异步订阅者。
+
+`agent_settled` 是 Pi 层更最终的边界，含义是“不会自动继续当前工作”。因此事件流用它作为 run 的完成信号；只等 `agent_end` 就显示“已完成”，可能在重试开始前错误闪现完成状态，随后又出现新输出。
+:::
+
+::: details 第 4 题 · 序号与重连恢复
+本地 EventEmitter 的顺序通常可靠，但跨 HTTP、Worker 和重连后不保证。每个事件带单调 `sequence` 后，客户端保存最后收到的序号，重连时请求“之后”的事件，就能补齐缺口而不用全量重放。
+
+还要提前决定序号按 run 还是按 session 分配，并用 `runId + sequence` 去重，因为重连时边界事件可能重复投递。没有序号，客户端无法判断丢失，也无法区分重复事件和新事件。
+:::
+
+::: details 第 5 题 · 事件与视图投影
+事件记录“发生了什么”，例如 `tool_execution_start`、`message_update`、`agent_settled`；视图是“现在长什么样”，例如 `running`、当前工具、已累积文本、是否可输入。把两者混在一起，协议就会被 UI 细节污染。
+
+用 `reduceView(state, event)` 从事件序列计算投影，逻辑集中、可重放，测试也简单：给定事件序列，断言最终视图。多个前端（TUI、Web、SDK）可以共享同一组事件，只替换投影和渲染。视图是派生值，不应写回事件流。
+:::
+
 ## 下一章
 
 第 70 章从 `node:http` 开始写 HTTP 服务。第 69 章的命令/事件模型会成为第 84 章全栈 Agent 的骨架。

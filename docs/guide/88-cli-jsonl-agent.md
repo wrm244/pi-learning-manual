@@ -283,6 +283,38 @@ printf '%s\n' \
 4. cancel 后为什么不应立刻显示 settled？
 5. sequence 能解决什么问题？
 
+
+### 参考答案
+
+::: details 第 1 题 · stdout 是协议字节流
+stdout 是 protocol stream，客户端按行读取并逐条 `JSON.parse`。普通日志一旦写进去，就会在协议流里插入一行非 JSON 文本，客户端要么解析失败，要么把日志当成事件，导致 response 和 event 错位。
+
+所以本章把输出拆成两个函数：`writeProtocol()` 只走 stdout，`writeLog()` 只走 stderr。这也是 Pi RPC 的基本纪律——诊断可以很多，协议流必须干净。
+:::
+
+::: details 第 2 题 · response 只表示命令被接受
+代码里 `respond(command.id, true, { runId, status: "queued" })` 发生在 `await runPrompt(...)` 之前，此刻 run 还没有产生任何输出，只是排上了队。
+
+调用方必须继续读事件，直到 `agent_settled` 才算这次工作结束。看到 `ok: true` 就显示“回答完成”，会在真正开始执行前就误报成功；如果 run 随后失败或被 cancel，UI 状态就与实际不一致了。
+:::
+
+::: details 第 3 题 · `runId` 用来归属与关联
+一个进程会处理多次 `prompt`（本章示例用 `await` 串行执行；即使以后支持并行，归属规则也一样），事件帧本身不带命令 `id`，只有 `runId` 能说明“这条 `message_update` 属于哪一次运行”。
+
+它同时支撑取消与状态查询：`cancel` 要作用在正确的 run 上，客户端也要能判断某个 `agent_settled` 结束的是哪一次工作。没有 `runId`，多 run 时事件只能靠到达顺序猜归属，一乱就无法恢复。
+:::
+
+::: details 第 4 题 · cancel 只是请求，不是完成
+`cancel` 只把 `cancelled` 置为 true，真正的停止发生在循环下一次检查时；在这之前可能还有已排队的 delta、正在进行的工具调用或清理工作。立刻发 `settled` 会掩盖这些尚未结束的动作。
+
+本章示例在检测到取消后发 `agent_aborted` 并直接返回，没有再发 `agent_settled`；严格实现应在清理完成后再补一个 `agent_settled`（或让客户端明确把 `agent_aborted` 当作本次 run 的终态），否则等着 `settled` 的客户端会一直挂起。真实 Agent 还应把 `AbortSignal` 传给 Provider 和工具，让取消真正传导下去。
+:::
+
+::: details 第 5 题 · `sequence` 解决顺序与丢失
+给每个事件加递增 `sequence` 后，客户端可以按序号排序、丢弃重复帧，并在发现跳号时判断“中间丢了事件”，从而触发重连或补发。
+
+它解决的是传输层的不确定性：管道、SSE 或代理都可能造成重复、乱序或中断。没有序号，客户端只能相信到达顺序，无法区分“真的只有这些事件”和“少收到了几条”。
+:::
 ## 下一章
 
 第 89 章把这个 CLI Agent 改造成 HTTP + SSE 服务，加入状态查询、取消接口和断线重连。

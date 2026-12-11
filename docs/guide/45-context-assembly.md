@@ -342,6 +342,32 @@ rg -n "buildContextEntries|buildSessionProjection|buildSessionContext|convertToL
 5. `transformContext` 和 `convertToLlm` 的职责边界是什么？
 6. 调试“模型看不到某条消息”时，应检查哪几层？
 
+### 参考答案
+
+::: details 第 1 题 · 只投影当前分支
+Session 是树，模型只应看到当前 leaf 到根的一条路径，而不是整棵树。别的分支仍保存在文件里、可以被切回，但这次请求不看它；全发过去既浪费 token，也会让模型引用用户已经放弃的对话。所以 `buildContextEntries()` 从 leaf 回溯到 root，再找路径上最新的 Compaction，用摘要替代更早的消息，只保留 `firstKeptEntryId` 起的内容。
+:::
+
+::: details 第 2 题 · 追加式编辑与真删除
+`context_edit` 是追加式编辑：它不改原 entry，只在 `buildSessionProjection()` 阶段替换或省略目标内容。例如 `{"type":"context_edit","targetId":"assistant-123","replacement":null}` 只让未来请求看不到这条回复，原始 JSONL、UI 历史和计费记录仍然保留。真删除会丢历史，无法重放、无法解释账单，调试时也无法确认模型究竟看到过什么。
+:::
+
+::: details 第 3 题 · 可重放的 system 补丁
+不改写旧的 system 消息，而是追加可重放的补丁：首次请求写完整的 `sections` 和 `toolsAdded`；工具变化时追加只含 `toolsAdded` / `toolsRemoved` 的 system 消息；提示词变化时用 `sections` 替换命名段，把某段设为 `null` 表示删除。重放所有 system 消息就得到当前的系统提示和工具集。这样历史写入后不用修改，也能解释“为什么上一轮可以调用 grep，这一轮不可以”。
+:::
+
+::: details 第 4 题 · 调用与结果的配对不变量
+因为模型会看到“调用了某个工具，却不知道结果”，只能猜测或重复调用，上下文因此不合法。合法上下文要求每个 `toolResult` 都有对应 `toolCall`、`toolResult` 不早于发起它的 assistant、末尾不能是被截断的工具调用。所以裁剪不能从中间切断 assistant 与 toolResult 的配对；Pi 的 Compaction 对 cut point 有明确规则，例如不在 tool result 上切。
+:::
+
+::: details 第 5 题 · transformContext 与 convertToLlm
+`transformContext` 在低层运行前处理 `AgentMessage`：按预算裁剪旧消息、注入外部检索结果、替换历史快照，失败时必须返回安全上下文，不能抛异常打断循环。`convertToLlm` 是每次 Provider 请求前的最后一道结构转换：过滤 `ui-note` 等自定义消息、把 `custom_message` 映射成标准 user 消息、去掉只供界面展示的字段。前者管“发什么”，后者管“怎么变成模型认识的四种角色”，都不该做网络请求或改变用户原意。
+:::
+
+::: details 第 6 题 · 七层排查顺序
+按链路逐层查：1）信息是否写进 Session；2）当前 leaf 是否在那条消息的分支上；3）是否被 `context_edit` 省略或替换；4）是否落在最近 Compaction 的摘要范围内；5）`buildSessionProjection()` 是否产出了它；6）`convertToLlm()` 是否把它过滤掉；7）是否因 token 预算或截断没有发出。不要只看 TUI，界面可能显示完整历史，而模型只看到投影后的子集。
+:::
+
 ## 练习
 
 1. 给定 system、工具声明和 10 条历史，估算各自占用的 token。

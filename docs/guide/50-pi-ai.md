@@ -505,6 +505,45 @@ Agent 应用还要注意：同一次用户请求可能有多次模型调用（�
 5. `stopReason === "length"` 时，为什么不能继续执行工具调用？
 6. 一个请求的成本应该只统计最后一条 Assistant 消息吗？
 
+
+### 参考答案
+
+::: details 第 1 题 · Provider 与 API
+Provider 是运行时单位：一个名称、一组模型、凭据解析方式和调用实现，例如 `openai`、`anthropic`、`openrouter`。API 是**线协议**，即请求和流式响应的实际格式，例如 `openai-responses`、`openai-completions`、`anthropic-messages`、`google-generative-ai`。
+
+同一个 Provider 的不同模型可以使用不同 API；不同 Provider 也可以共享同一个 API 实现（例如兼容 OpenAI 协议的自建网关）。所以判断协议要看 `api` 字段，而不是 Provider 名字；用 `hasApi(model, "anthropic-messages")` 这类守卫来收窄类型。
+:::
+
+::: details 第 2 题 · 增量不是完整 JSON
+`toolcall_delta` 携带的是参数字符串的**片段**，可能只是 `{"ci` 这样的半截内容。对每个 delta 调用 `JSON.parse()` 会立刻抛错，因为此时 JSON 尚不合法。
+
+正确做法是：流式期间只展示“正在生成参数”；在 `toolcall_end` 使用完整的 `toolCall.arguments`；需要提前解析时用 `ToolCallArgumentsStream` 这类增量解析工具。`event.contentIndex` 用于区分同一回复中的多个内容块，不能假设所有 delta 都属于同一个工具。
+:::
+
+::: details 第 3 题 · 迭代结束不等于拿到结果
+`for await` 结束只表示事件流没有更多事件了，最终 Assistant 消息仍要通过 `await stream.result()` 获取。这条消息包含权威的 `content`、`usage`、`stopReason` 和 `errorMessage`，是持久化和判断成败的依据。
+
+不取结果会有两个问题：没有完整消息可保存，也无法区分正常 `stop`、被截断的 `length`、`toolUse` 或错误。流式事件适合实时渲染，`result()` 才是这次请求的最终记录。
+:::
+
+::: details 第 4 题 · 直接赋值只改内存数组
+`agent.state.messages = [...]` 只替换内存中的顶层消息数组，不会重建 system prompt、合并工具声明，也不会应用 Session 中的 compaction 投影和 `context_edit`。
+
+Session 管理器保存的是完整消息树和压缩规则；恢复上下文要走它的构建流程（沿 leaf 回溯、应用最新 compaction、再经 `normalizeContext()` 把 `systemPrompt` 和 `tools` 放进 transcript）。直接把数组塞给 Agent，模型看到的历史可能缺少系统指令、工具或压缩后的正确范围。
+:::
+
+::: details 第 5 题 · 截断时参数不完整
+`stopReason === "length"` 表示输出达到上限被截断，文本可能“看起来完整”，但工具调用的参数字符串很可能停在半截，JSON 不合法或缺少必需字段。此时执行工具，轻则参数校验失败，重则用错误参数产生真实副作用。
+
+所以截断响应中的工具调用不能执行，应生成错误结果（Pi 会保留 synthetic failed tool results），再按普通工具/队列调度或最多一次 overflow compaction 恢复。判断成功不能只看“有没有文本”，必须看 `stopReason`。
+:::
+
+::: details 第 6 题 · 一次请求可能多次调用模型
+不能。一次用户请求在 Agent 里往往包含多次模型调用：工具循环的每一轮、Compaction 的摘要调用、失败后的重试，都会产生各自的 `usage`。只看最后一条 Assistant 消息会漏掉工具轮次和压缩成本。
+
+统计时应累加本次请求涉及的所有调用，包括 `CompactionEntry.usage`。同时区分成本来源：`cost.totalFromProvider` 表示总价由 Provider 报告，否则是按目录价格估算，不能当成账单精确值。
+:::
+
 ## 练习
 
 1. 从 `packages/ai/src/types.ts` 抄出四种消息和 `StopReason`，标注每个字段属于谁。

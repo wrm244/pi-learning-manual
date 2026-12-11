@@ -388,6 +388,44 @@ pi.sendUserMessage("Please summarize the latest build output.", {
 5. 非交互模式为什么必须 fail-closed？
 6. project trust 能替代沙箱吗？
 
+### 参考答案
+
+::: details 第 1 题 · 长期资源的生命周期
+factory 在扩展被加载时执行，可能出现在“从未真正启动 Session”的调用里，例如只做加载检查的进程；`session_start` 在 Session 创建、恢复、fork、reload 时触发，`session_shutdown` 在退出、reload、切换 Session 时触发。
+
+如果把定时器、socket、文件 watcher、子进程或监听端口放在 factory，它们会在没有 Session 的进程里泄漏，也没有对应的清理时机；放到 `session_start` 并在 `session_shutdown` 里成对释放，保证资源跟着 Session 生命周期走。还要注意 `session_start` 不是“进程只启动一次”：reload、new、resume、fork 都会再次触发，初始化必须可重复执行。
+:::
+
+::: details 第 2 题 · tool_call 与 tool_result 的顺序
+`tool_call` 先触发，发生在 `execute()` 之前，可以返回 `{ block: true, reason }` 阻止执行，也可以修改 `event.input`；`tool_result` 在工具执行之后触发，可以替换 `content`、`details`、`isError` 和 usage。
+
+这个顺序决定了权限检查必须放在 `tool_call`：等到 `tool_result` 再检查已经太晚，命令或写操作已经发生，副作用无法撤销。另有两个例外要记住：被 `tool_call` 阻止的调用不会触发 `tool_result`，但仍会触发 `tool_execution_end`；`execute()` 抛错会变成 `isError: true` 的 toolResult，不会让进程崩溃。
+:::
+
+::: details 第 3 题 · 修改输入后的校验责任
+`event.input` 修改后不会重新走完整 schema 校验：Pi 只对模型原始给出、通过原 schema 的参数做过校验，扩展替换或注入的字段可能类型不对、路径越界，运行时不会替你兜住。
+
+所以扩展必须自己保证改完仍然合法且安全：用 `node:path` 的 `resolve()` 与 `relative()` 判断路径是否仍落在工作目录内，而不是靠字符串前缀猜测；保持字段类型不变；不确定时宁可直接返回 `{ block: true, reason }`，不要把风险交给下游工具。
+:::
+
+::: details 第 4 题 · custom entry 与上下文
+`pi.appendEntry("todo-state", data)` 追加一个 `type: "custom"` 的 entry，带 `customType` 和数据，写入 Session JSONL 的当前分支。`custom` entry 不进入模型上下文，适合保存 UI 状态、审计记录和扩展内部数据。
+
+恢复时用 `ctx.sessionManager.getBranch()` 取当前分支，从后往前找最后一个同 `customType` 的 entry，因为同一类型可能被写入多次，最后一条才是当前状态。不要把大图片、大二进制或完整文件塞进去——Session 是对话历史，不是对象存储。
+:::
+
+::: details 第 5 题 · 非交互模式为何 fail-closed
+非交互模式（`print`、`json`、SDK、CI）没有 UI，`ctx.hasUI` 为 false，也没有人能回答确认框。此时若默认放行，无人值守环境里的 `rm -rf`、`sudo` 会自动执行，而日志里只留下一次“成功”。
+
+fail-closed 就是命中危险模式后直接返回 `{ block: true, reason: "Dangerous command blocked (no UI for confirmation)" }`，把拒绝原因交给模型和日志。验证方法是故意触发一次，确认没有执行且原因可见。
+:::
+
+::: details 第 6 题 · project trust 与沙箱
+不能。project trust 只决定“是否读取项目设置和扩展”，目的是防止打开不可信仓库时自动加载其中的扩展；它不是安全沙箱。扩展仍然运行在 Pi 进程内，拥有 Pi 进程的操作系统权限，可以读文件、启动子进程、访问网络。
+
+真正的隔离需要容器、低权限账户、只读文件系统、受限网络或远程执行环境。同理，正则 gate 只是“确认层”，不是“沙箱层”，两者不能互相替代。
+:::
+
 ## 下一章
 
 下一章把外部 MCP Server 的工具接入 Agent：连接、发现、命名、schema 规范化、结果转换和输出限制。

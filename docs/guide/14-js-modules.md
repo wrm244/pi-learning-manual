@@ -331,6 +331,32 @@ Pi 的 `coding-agent` 更推荐通过 `src/config.ts` 中的辅助函数定位�
 5. 循环依赖为什么可能读到未初始化值？
 6. `import type` 与普通 `import` 有什么区别？
 
+### 参考答案
+
+::: details 第 1 题 · 命名导出与默认导出
+命名导出可以有多个，导入时要用相同名字，或写成 `import { add as sum }`；默认导出每个模块最多一个，导入时可以任意命名，例如 `import extension from "./extension.js"`。两者能同时存在于同一模块。Pi 扩展文件用默认导出，加载器读取并调用它，没有默认导出扩展就不会按预期初始化。
+:::
+
+::: details 第 2 题 · 相对路径与扩展名
+ESM 的 `import` 是静态解析，不做 CommonJS 那样的目录和扩展名猜测，裸路径会被当成包名。因此相对模块必须写 `./` 或 `../`，并写全文件名 `.js` 或 `.ts`；源码保留 `.ts` 扩展名是为了 Node 做类型剥离后能直接解析。漏写通常得到 `ERR_MODULE_NOT_FOUND`，目录导入则报 `Directory import ... is not supported`。
+:::
+
+::: details 第 3 题 · 模块只执行一次
+模块体只执行一次，结果按模块 URL 缓存。无论多少文件导入同一个模块，日志只出现一次，所有导入者共享同一份导出绑定和模块级状态。这也是模块级可变状态会在整个进程内共享的原因，所以 Pi 把状态放在 Agent、Session 或显式配置对象里，而不是散落在模块全局变量中。
+:::
+
+::: details 第 4 题 · 顶层 await 的风险
+导入该模块的模块会等它完成才继续执行，加载时序被改变，启动可能变慢。若它处在循环依赖中，两个模块可能互相等待初始化而卡住。库代码更稳妥的做法是把异步初始化封装成显式的 `createService()` 之类的函数，让调用者清楚看到初始化成本，并自行决定何时 await。
+:::
+
+::: details 第 5 题 · 循环依赖的初始化
+ESM 先建立模块图、在模块执行前创建绑定，再按依赖顺序执行模块体。`a.js` 与 `b.js` 互相导入时，先执行的模块会在对方 `export` 赋值之前读取，拿到未初始化的绑定，表现为 `undefined` 或 `Cannot access ... before initialization` 的暂时性死区错误。解法是抽出共享的 `types.ts`、常量模块，用依赖注入或只允许单向分层。
+:::
+
+::: details 第 6 题 · import type 的区别
+`import type { AgentEvent } from "./types.ts"` 只用于类型标注，编译后被完全移除，不产生运行时导入，也不会进入模块图。普通 `import` 会在运行时真正加载并执行模块，因此可能触发副作用和加载顺序问题。混合写法 `import { type AgentEvent, agentLoop }` 中，`type` 修饰符只作用于那一个名字。
+:::
+
 ## 练习
 
 1. 建三个文件 `app.js`、`math.js`、`config.js`，在模块体各写一条日志，先预测输出顺序再运行。

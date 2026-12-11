@@ -450,6 +450,37 @@ rg -n "beforeToolCall|afterToolCall|executionMode|terminate|tool_execution_end" 
 6. 什么条件下 `terminate` 才会跳过下一轮请求？
 7. 工具抛错后模型还能看到什么？
 
+
+### 参考答案
+
+::: details 第 1 题 · preflight 仍然串行
+串行的是 preflight：查找工具、校验参数、运行 `beforeToolCall`。它必须一条一条做，因为钩子可能依赖上下文，结果也需要确定；并发校验会让“A 被拦截、B 照常执行”的顺序无法复现。所以默认 `toolExecution: "parallel"` 的完整语义是：顺序 preflight → 通过的工具并发 `execute` → 每个工具完成时发 `tool_execution_end` → 全部结束后按 assistant 源顺序生成 `toolResult`。
+:::
+
+::: details 第 2 题 · 整批降级的代价
+因为 `executionMode: "sequential"` 是整批降级：批次中任意一个工具声明顺序，A、B、C 就全部逐个执行。原因是该工具可能修改共享状态，只让它自己等待不够，其他工具仍可能与它并发冲突。代价是本来能并行的独立读取也被串行化。所以不要为一个偶发冲突让所有工具永久串行，应先明确共享资源边界，或在工具内部用锁、队列处理。
+:::
+
+::: details 第 3 题 · 完成顺序与源顺序
+`tool_execution_end` 按实际完成顺序发出：慢的 A 后完成、快的 B 先发 end。最终持久化结果则在 `Promise.all` 之后按 assistant 源顺序生成 A、B。这样下一轮模型看到的调用与结果配对稳定，缓存、压缩、UI 重放和测试都可预测；若按完成顺序落盘，同一段对话重放时结构会变。UI 可以按 end 顺序做实时反馈，历史位置仍由源顺序决定。
+:::
+
+::: details 第 4 题 · beforeToolCall 的时机
+在参数校验之后。钩子在 `tool_execution_start` 和参数校验通过之后运行，拿到 `{ assistantMessage, toolCall, args, context }`，因此可以信任 `args` 的形状。它返回 `{ block: true, reason, terminate }` 时工具不执行，而是生成 `isError: true` 的结果。而 `tool_execution_start` 本身在校验之前发出，所以 UI 不能把 start 理解成“工具已经获得执行许可”。
+:::
+
+::: details 第 5 题 · content 与 structuredContent 同步
+需要显式把二者一起返回。`afterToolCall` 的字段替换是整体替换、不做深合并：只返回新的 `content` 而不返回 `structuredContent`，旧的结构化内容会被丢弃，因为新文本可能已与旧结构不匹配。保留时写成 `return { content: [...], structuredContent: result.structuredContent }`；`details` 同理，要么整体重写，要么用 `{ ...result.details, audited: true }` 展开保留旧字段。
+:::
+
+::: details 第 6 题 · terminate 的全批条件
+只有当这一批的所有最终结果都带 `terminate: true` 时，才会跳过下一轮自动模型请求。一个工具终止、另一个正常，整批仍按正常流程继续。`terminate` 来源可以是工具 `execute` 的返回值、被阻止的 `beforeToolCall` 返回，或 `afterToolCall` 的覆盖。它也不是立刻中断正在运行的工具，而是让当前批次完成后有序收尾；要立刻停止当前操作应该用 `abort()`。
+:::
+
+::: details 第 7 题 · 异常转为错误结果
+工具抛出的异常由运行时捕获，转成一条 `toolResult`：`toolCallId` 与 `toolName` 保持不变，`content` 是错误文本，`isError: true`，并带 `timestamp`。模型因此能看到“ENOENT: 文件不存在 path=src/config.ts”这类可操作信息，据此换路径或请用户介入。错误文本要清理控制字符并限制长度，不要把未处理对象直接 `String()` 成 `[object Object]`，也不要回填 API Key 或敏感绝对路径。
+:::
+
 ## 练习
 
 1. 构造两个工具：一个立即完成，一个延迟完成，记录 `tool_execution_end` 顺序和最终结果顺序。

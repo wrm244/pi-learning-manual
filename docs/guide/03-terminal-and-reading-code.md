@@ -411,6 +411,58 @@ setTimeout(() => {
 7. 读调用栈时，为什么先看第一个项目内帧？
 8. 用 `rg` 找函数定义和找调用点，搜索词有什么不同？
 
+### 参考答案
+
+::: details 第 1 题 · Shell、Node 进程与引擎分工
+Shell（macOS 默认常见 `zsh`）解释你输入的命令：按空格和引号拆参数、通过 `PATH` 找到可执行程序、创建子进程、传入 `argv` / `env` / `cwd`、转发 stdout 和 stderr，最后拿到退出码。它不懂 `const`，也不执行 `.mjs`。
+
+Node 进程是被启动的程序，提供 `process.argv`、环境变量、工作目录、文件与网络等能力。JavaScript 引擎在进程内执行代码，管理调用栈和事件循环。
+
+三层职责不同：`command not found` 是 Shell 层的问题，`ENOENT` 是进程层（`cwd`/路径）的问题，`TypeError` 才是代码层的问题。
+:::
+
+::: details 第 2 题 · argv 三个位置的约定
+`process.argv[0]` 是 Node 可执行文件路径，`argv[1]` 是脚本路径，`argv[2]` 起才是脚本参数。例如 `node /tmp/show-argv.mjs --format json` 得到 `["/path/to/node", "/tmp/show-argv.mjs", "--format", "json"]`。
+
+真实项目不要把 `argv[2]` 当成“参数一定存在”：用户可能没传，也可能传空字符串。参数解析和校验会在第 21 章展开。
+:::
+
+::: details 第 3 题 · 两条输出通道为何要分离
+管道和重定向默认只取 stdout，stderr 仍显示在终端。所以正常结果写 stdout、警告和诊断写 stderr，机器要解析的数据就不会被日志污染：`node /tmp/io-demo.mjs > /tmp/out.txt` 只把正常输出写进文件。
+
+Agent 的 RPC 模式尤其依赖这条原则：协议数据走 stdout，诊断信息走 stderr。把调试文本打印到 stdout，客户端会把它当成 JSONL 协议的一部分，解析直接失败。
+:::
+
+::: details 第 4 题 · 退出码如何表达成功与失败
+`0` 表示成功，非 `0` 表示失败，具体数值由程序决定。Shell 用 `$?` 读取上一条命令的退出码，`&&` 也依赖它：只有前一条为 0 才执行后一条。
+
+`process.exitCode = 2` 让进程以失败结束，但不会立刻中断执行。自动化脚本应检查退出码，而不是只看有没有输出；`;` 不检查退出码，所以不适合串联有依赖的步骤。
+:::
+
+::: details 第 5 题 · 相对路径相对于谁
+因为 `./config.json` 是相对当前工作目录（`process.cwd()`）解析的，不是相对脚本所在目录。在 `/tmp/demo` 中运行 `node app.mjs` 能找到文件；`cd /tmp` 后运行 `/tmp/demo/app.mjs` 就会得到 `ENOENT`。
+
+修复方式是明确“相对于谁”：定位包内资源用 `fileURLToPath(import.meta.url)` 加 `dirname()` 算出 `scriptDir`；用户工作区路径才用 `cwd`。排查时先打印 `process.cwd()`，再用 `ls -l` 确认目标文件存在。
+:::
+
+::: details 第 6 题 · && 与分号的执行差别
+`&&` 是“前一条成功才执行后一条”，`;` 是“不管前一条结果都继续”。`npm run check && npm run build` 在检查失败时不会构建；`npm run check ; echo "check finished"` 无论检查是否失败都会打印。
+
+自动化脚本通常应使用 `&&`：否则第一步失败后后续命令仍会执行，可能留下半成品或更难判断的错误。只有“无论如何都要执行”的清理步骤才用 `;`。
+:::
+
+::: details 第 7 题 · 调用栈的阅读顺序
+第一个项目内帧是错误发生的最近位置，带文件、行、列，比 `node_modules` 或 Node 内部的帧更接近你写的代码。`Error` 第一行给出错误类型和人类可读信息，例如 `ENOENT` 表示路径不存在。
+
+读法：先看错误类型，再看第一个项目内帧（如 `config.mjs:8:16`），然后向下看谁调用了它（`app.mjs:5`），最后回到代码检查输入值、`cwd`、参数和文件是否存在，用 `pwd`、`ls` 等最小命令复现，再修根因。
+:::
+
+::: details 第 8 题 · 搜索定义与搜索调用点
+找定义时把声明形式也写进搜索词，例如 `rg -n -C 5 "export function buildSessionContext"`，`-C 5` 显示前后各 5 行上下文；也可以搜 `function 名字` 或 `class 名字`。
+
+找调用点时只搜符号名本身，例如 `rg -n "agent_settled" packages/coding-agent/src`，因为调用处通常写作 `名字(...)` 或作为字段传递，不会再出现 `export function`。行号会随源码变化，记符号名而不是行号，并先用路径缩小范围。
+:::
+
 ## 下一章
 
 [第 4 章 第一次写 JavaScript](04-js-first-steps.md) 用完整小程序补齐变量、对象、条件和函数。接着读[第 5 章 先看懂一次 Agent 请求](05-first-agent-request.md)，先用假数据看清 Agent 的消息和工具循环。之后进入[第 10 章 JavaScript 运行模型](10-js-runtime.md)，解释这些代码在 Node 进程内部按什么顺序执行。

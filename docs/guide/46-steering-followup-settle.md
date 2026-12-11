@@ -377,6 +377,57 @@ rg -n "agent_settled|agent_before_settle|streamingBehavior|one-at-a-time" packag
 6. `abort()` 后还需要等待什么？
 7. 为什么 `agent_before_settle` 不能无条件继续？
 
+
+### 参考答案
+
+::: details 第 1 题 · 注入时机决定语义
+最关键的区别是**注入点**，而不是消息内容。`steer` 在当前 assistant turn 的工具批次全部执行完之后、下一次模型请求之前注入，用来改变下一步方向；`followUp` 则要等到没有更多工具调用、也没有 steering 时，也就是当前工作眼看要自然结束时才处理。
+
+因此“停止当前方案”适合 `steer`，“完成后顺便写测试”适合 `followUp`。两者的共同点是都不会立即终止正在执行的工具；如果工具正在写文件，方向修正改变不了它当下的行为。
+:::
+
+::: details 第 2 题 · 为什么必须显式声明行为
+因为 `steer` 和 `followUp` 的语义完全不同，运行时不应该替用户猜“这是打断还是追加”。streaming 时无参调用 `prompt()` 会失败，必须写成：
+
+```ts
+await session.prompt("改用另一个方案", { streamingBehavior: "steer" });
+await session.prompt("完成后顺便写测试", { streamingBehavior: "followUp" });
+```
+
+如果默认选 `steer`，用户想追加的任务会插进当前决策；如果默认选 `followUp`，紧急改向又会等太久。让调用方显式选择，才能把意图留在 API 表面。
+:::
+
+::: details 第 3 题 · `queued` 与 `handled`
+- `queued`：消息已进入 steering 或 follow-up 队列，等待合适的注入点，之后通常会以 user 消息出现在历史中。
+- `handled`：消息被某个处理器（典型是扩展的 `input` 钩子）立即消费，不再进入 Agent 队列，因此不能假设历史里一定出现一条普通 user 消息。
+
+调用方应根据返回值更新界面：`handled` 不应继续显示“排队中”，否则用户会以为消息还会被发送。
+:::
+
+::: details 第 4 题 · 为什么必须 `abort()`
+Steering 的注入点固定在工具批次之后，它改变的是“下一步做什么”，不会打断正在运行的函数。用户按“停止”时，如果只 `steer("停止")`，模型仍要先跑完当前长工具，才可能看到这条指令。
+
+真正的取消要把 `AbortSignal` 传给 Provider 请求和工具执行，由 `Agent.abort()` / `AgentSession.abort()` 完成，并等待清理结束。中止后 Provider 的半截回复会被标记为 `aborted`，工具走 kill/取消路径；这些都不是队列或 steering 能做到的。
+:::
+
+::: details 第 5 题 · `agent_end` 与 `agent_settled`
+`agent_end` 只是低层 Agent Loop 这一次 run 不再发事件。此后 Pi 仍可能自动重试可重试错误、等待退避、执行 overflow Compaction、消费 steering / follow-up 队列，并运行 `agent_before_settle` 扩展边界。
+
+`agent_settled` 才表示“Pi 不会自动继续当前工作”。所以 RPC 客户端不能收到 `prompt` 的 response 或 `agent_end` 就显示“完成”，那甚至可能还没等到模型回复；应继续读事件直到 `agent_settled`。
+:::
+
+::: details 第 6 题 · `abort()` 之后等什么
+要等清理完成后的 `agent_settled`，并检查它的 `aborted` 字段。`AgentSession.abort()` 的范围包括当前 run、自动重试和退避等待、正在进行的 Compaction、分支摘要以及后续工作所需的内部状态，所以“发出取消”与“已经稳定”是两个时刻。
+
+清空队列（`clearSteeringQueue()` 等）只移除尚未注入的消息，不等于取消当前请求或工具。应用还应等待 `agent_settled` 再恢复输入框，否则迟到事件可能写入已关闭的连接。
+:::
+
+::: details 第 7 题 · 为什么不能无条件继续
+`agent_before_settle` 是扩展在真正 settled 前的最后一个边界，可以检查上下文、追加内容或请求再执行一次。如果无条件返回“继续”，就永远到不了 settled，形成停不下来的循环。
+
+Pi 会校验最终上下文是否真的可继续：至少要有非 system 消息，且末尾不能是 assistant。无效的继续请求会报告扩展错误。另外，被 abort 的 run 会跳过这个边界，因为取消意味着不应再自动发起工作。
+:::
+
 ## 练习
 
 1. 在 Agent streaming 时分别调用 `steer()` 和 `followUp()`，记录两者注入的 turn。

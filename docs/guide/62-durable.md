@@ -268,6 +268,38 @@ Signal 是从外部送入 live task 的 typed JSON 值，例如：
 4. 为什么 phase 内不能随意使用长时间 sleep？
 5. SQLite 和 JSONL 两种存储分别适合什么场景？
 
+### 参考答案
+
+::: details 第 1 题 · 先展示后落盘为什么危险
+“先发 UI 再写库”会让观察者看到一份尚未持久化的事实。如果进程在两步之间崩溃，用户已经看到回答或工具结果，存储里却什么都没有；重启后这段内容消失，重试还可能把工具再执行一遍。
+
+Durable 的规则是**提交先落盘，再对外可见**：commit 成功才发事件、才返回结果；commit 失败就继续报错或重试，外界看不到半成品。这样“看到过”就一定“存得住”，重放也不会出现两种历史。
+:::
+
+::: details 第 2 题 · 两个工具调用的提交顺序
+generation 先在 phase 结束前保存 checkpoint，然后用**一次原子 commit** 同时追加 `pi.assistant`（含两个 tool call）并创建两个 `pi.tool` 子任务；这保证“模型要求了工具”和“工具有待执行”不会只落一半。
+
+之后 generation 等待两个 tool 任务，每个工具完成时提交各自的 `pi.tool-result`。两个结果都进入 transcript 后，generation 才启动下一次模型请求。等待关系是：submission 等 generation，generation 等 tool。
+:::
+
+::: details 第 3 题 · requestId 去重
+同一个 `requestId` 再次 `submit()` 时，存储命中已有记录，返回原来的 Submission（`again.id === first.id`），不会重建用户消息、不会重新调用模型。
+
+只靠内存 Map 不够：进程崩溃、重启、多进程或多 host 都会丢 Map，客户端断线重连时正好是最需要去重的时刻。幂等键必须和 submission 一起原子落盘，且键的语义由业务决定——固定 `greeting-1` 只在“每轮只问候一次”时成立。
+:::
+
+::: details 第 4 题 · phase 内不能长 sleep
+一个 phase 被重启后会从顶部重新执行。如果在中间 `await sleep(60000)`，崩溃恢复后这一分钟要重新等，等待前后的副作用也会重复。
+
+正确做法是把“何时醒来”提交成存储状态：`runtime.sleepUntil(task.input.at, { phase: "deliver" })`，当前 phase 结束，进程不被占用；重启后 Harness 检查时钟，到点直接进入 `deliver`。phase 内的中间变量必须放进 checkpoint，否则同样会丢。
+:::
+
+::: details 第 5 题 · SQLite 与 JSONL 的取舍
+`openNodeSqliteStorage()` 是单文件数据库，有事务和文件锁，适合单机服务、桌面应用这类需要并发协调和原子提交的场景。
+
+`openNodeJsonlStorage()` 是追加式文本日志，易读、易导入导出、便于排查，适合调试和轻量场景，但可写打开可能修复文件。只读观察者应传 `{ readOnly: true }`，它会拒绝写入、`resume()` 和任何会运行 task 的调用；JSONL 的只读进程也要给底层 storage 传只读选项。
+:::
+
 ## 练习
 
 画出一个包含“模型请求失败一次、重试成功、工具执行、最终回答”的 Durable 时序图。在每个 commit 点标注：此刻崩溃后，重启能恢复什么。

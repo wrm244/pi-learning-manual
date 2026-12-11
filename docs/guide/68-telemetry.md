@@ -403,6 +403,52 @@ import { renderTrace } from "@earendil-works/pi-telemetry/render";
 6. 为什么 user ID 不应作为 metric label？
 7. `NOOP_TELEMETRY_CONTEXT` 为什么不会改变业务控制流？
 
+### 参考答案
+
+::: details 第 1 题 · 显式传递 span 的代价
+全局 current span 是隐式状态，并发任务交错时容易把 A 请求的子操作挂到 B 的 trace 上，也就是上下文串线。Pi 改为把 `span` 作为参数显式传给下层，例如 `tool.execute(args, { telemetry: span })`。
+
+好处是父子关系可追踪、不依赖全局变量、测试可以注入 no-op 或 `InMemoryTelemetryContext`，跨进程时也只传 carrier 而不是对象。代价是 API 参数变多，每个调用者都必须主动传播；漏传就会断链，所以这条约定要靠代码审查和类型检查维持。
+:::
+
+::: details 第 2 题 · startSpan 的状态判定
+`startSpan()` 创建子 span 后同步调用回调一次，再等待返回的 Promise settle：正常返回标记 `ok`，抛错或 reject 标记 error，然后自动结束 span。它没有公开的 `end()`，避免异常路径漏掉收尾。
+
+如果业务失败是用正常返回值表达的（例如 `{ ok: false }`），自动判定仍是 `ok`，这时要显式 `span.setStatus({ status: "error", error: { name, message } })`。重复 `setStatus()` 以最后一次为准，settle 之后的记录调用会被忽略。
+:::
+
+::: details 第 3 题 · inject 与 extract 分工
+`inject(span)` 在客户端把当前 span 的身份编码成 carrier（`Record<string, string>`），随 HTTP/JSON 发给下游；`extract(carrier)` 在服务端把 carrier 还原成远端 parent，再 `startSpan()` 就能接上同一条 trace。
+
+carrier 只是诊断 metadata，不是授权凭证；W3C 的 `traceparent`/`tracestate` 可以放进去，但本包不强制格式。没有 carrier、carrier 未知或使用 no-op adapter 时，接收端从自己的 root 开始，而不是报错。
+:::
+
+::: details 第 4 题 · link 与 parent 的区别
+parent 决定 trace 树：子 span 的 trace ID 和父子路径由它决定。link 只记录“这段工作与另一条 trace 相关”，不改变树结构，典型场景是一次 activation 由另一个 trace 触发。
+
+因此被 link 的 target 即使已经 settle，仍可被 link 和 inject；而已经 settle 的 source 会忽略新的 `addLink()`。需要因果树时用 parent，需要弱关联、避免把两条独立链路合成一条时用 link。
+:::
+
+::: details 第 5 题 · 三种 instrument 的用途
+- `counter`：只增，适合累计请求数、发送字节数等单调量，增量必须非负。
+- `upDownCounter`：可增可减，表示“当前活跃数量”，如正在执行的调用数，进入 `+1`、结束 `-1`。
+- `histogram`：记录分布，适合耗时、大小，需要给 `boundaries` 划分桶。
+
+只记录业务代码已经有的值，不要为遥测额外序列化数据；测量值应是有限数。`InMemoryTelemetryContext.getMetrics()` 返回的是测量日志，不是已聚合的 counter 或 bucket，聚合由生产 adapter 负责。
+:::
+
+::: details 第 6 题 · 高基数 label 的风险
+user ID 的取值集合几乎无限，把它当 metric label 会让每个用户生成一条独立时间序列，造成指标序列爆炸，后端存储和查询成本随之暴涨，还会把可识别信息带进监控系统，形成隐私泄露。
+
+低基数 label 应是受控枚举，例如 `direction=in|out`、`method=read|write`、`provider=openai|anthropic`。需要按用户统计时，用预聚合计数或受限维度的业务表，不要把原始 ID、路径、prompt 放进 label。
+:::
+
+::: details 第 7 题 · no-op 上下文的语义
+`NOOP_TELEMETRY_CONTEXT` 会同步调用 callback、原样保留返回值和异步 rejection，只是不记录名称、属性、事件或状态，并返回共享的 inert span；它还暴露 `NOOP_TELEMETRY_METRICS` 与 `NOOP_TELEMETRY_PROPAGATION`。
+
+因此业务代码不需要到处写 `if (telemetryEnabled)`，控制流和异常路径与真实 adapter 一致。这也是 adapter 契约的要求：遥测失败或未启用都不能改变业务结果，callback 恰好调用一次，同步 throw 应变成 rejected Promise。
+:::
+
 ## 练习
 
 1. 为“模型请求”和“工具执行”设计一个 parent/child span 树。

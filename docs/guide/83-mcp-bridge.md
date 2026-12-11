@@ -463,6 +463,44 @@ MCP Server 是外部程序或远程服务。桥接时要假设：
 5. 为什么要把 `AbortSignal` 传给 `callTool()`？
 6. 教学桥接的命名为什么不能直接照搬到 Pi 内置 MCP？
 
+### 参考答案
+
+::: details 第 1 题 · listTools 与 callTool 分工
+`listTools()` 发 `tools/list`，返回 MCP `Tool[]`：`name`、`title`、`description`、`inputSchema`，可能还有 `outputSchema`，属于发现阶段；`callTool(name, args, options)` 发 `tools/call` 真正执行，返回 `CallToolResult`（`content`、`structuredContent`、`isError`），options 可带 `signal`、`timeoutMs`、`onProgress`。
+
+清单在连接后取一次就够，Server 发 `tools/list_changed` 时再刷新。不要每次模型请求前都 `listTools()`：多一次往返，还可能让工具集合在同一轮里变化。
+:::
+
+::: details 第 2 题 · 工具名规范化原因
+Provider 对工具名有字符集和长度限制，而 MCP Server 常给出 `filesystem.read-file`、`github/search` 这类含 `.`、`/` 的名字，直接声明会被拒绝。桥接层因此必须规范化：只保留 `[A-Za-z0-9_]`，其他字符替换成 `_`；超过 64 个字符时截断并追加 8 位 hash；清洗后重名也追加 hash。
+
+不做这一步有两个后果：请求被 Provider 拒绝；或者两个不同工具被清洗成同一个名字，后者覆盖前者，模型调到的其实不是它以为的工具。
+:::
+
+::: details 第 3 题 · 业务错误与协议错误
+`isError: true` 是 Server 正常返回的工具业务失败：协议成功、有 `CallToolResult`，只是这次调用失败。`callTool()` reject 是协议层失败：连接断开、超时、JSON-RPC error，根本没有结果对象。
+
+桥接时不能混为一谈。前者直接把 `result.isError` 映射到 toolResult；后者在 `catch` 里包装成 `isError: true`，文本写 `MCP request failed: ...`。即使不显式捕获，工具层也会把 reject 转成 `isError`，显式捕获的价值是给出更清楚的错误文本。
+:::
+
+::: details 第 4 题 · 非文本内容的转换
+`toLlmContent()` 只把能直接给模型看的块转成真实内容：`text` 原样文本，`image` 转图片内容，embedded text resource 转文本，embedded image resource 转图片。`audio`、resource link、binary resource 都只生成占位文本，因为模型端点不接受这些负载。
+
+另一个分支是空内容：如果 `content` 为空但存在 `structuredContent`，就把结构化内容 `JSON.stringify` 成文本，避免模型收到一个空结果。
+:::
+
+::: details 第 5 题 · AbortSignal 的传递
+`signal` 来自工具 `execute()`，用户取消或 Agent abort 时触发。把它传给 `callTool()`，进行中的 `tools/call` 才能尽快 reject；否则远端可能继续跑长查询，适配器还可能把已取消的结果当成成功结果回填，浪费上下文并污染历史。
+
+取消后要逐项确认：`callTool()` 尽快 reject；适配器不吞掉 abort；不把取消结果当成功；连接仍可继续使用，除非 transport 已关闭。另外给 `timeoutMs` 设上限，不要无限等待。
+:::
+
+::: details 第 6 题 · 两种命名规则的区别
+教学桥接用 `<prefix>_<tool>`，Pi 内置用 `mcp__<server>__<tool>`，规则在 `packages/mcp/src/naming.ts`，还包含 64 字符截断加 8 位 hash、清洗后重名加 hash。
+
+差别不只是风格：内置命名把 server 来源写进工具名，暴露模式（`codemode` / `deferred` / `direct` / `hidden`）、精确名与通配白名单、`mcp.json` 配置都按这个形状匹配。照搬教学命名会与内置工具冲突，也会让按前缀过滤和 Code Mode 包装失效。
+:::
+
 ## 下一章
 
 下一章把 HTTP、SSE、Session JSONL 和 fake model 串起来，做一个不依赖付费 Provider 的最小全栈 Agent 应用。

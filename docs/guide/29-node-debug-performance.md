@@ -301,6 +301,38 @@ node --test test/example.test.ts
 4. 进程不退出时应检查哪些资源？
 5. 调试 Agent 时为什么应该按层定位，而不是同时修改多个模块？
 
+### 参考答案
+
+::: details 第 1 题 · 为什么诊断不能写 stdout
+RPC 或 JSON 模式下 stdout 是协议数据通道，客户端按行、按帧解析。往 stdout 打诊断会插入非协议文本，破坏解析，甚至让后续消息全部错位。
+
+诊断应写 stderr，用 `console.error` 或 `process.stderr.write`。Pi 的 RPC 文档明确规定 stdout 只用于协议记录；日志本身也要避免记录密钥和完整认证头。
+:::
+
+::: details 第 2 题 · `--inspect` 与 `--trace-uncaught`
+`node --inspect` 打开调试器（默认 `127.0.0.1:9229`），可以设断点、单步、查看调用栈和变量、观察异步调用链；`--inspect-brk` 会在启动时暂停，适合从入口开始跟。
+
+`--trace-uncaught` 不做交互调试，只在未捕获异常时输出更完整的创建和执行信息，帮助定位异步代码中远离抛出位置的错误。一个是主动排查，一个是崩溃现场取证。
+:::
+
+::: details 第 3 题 · 事件循环延迟升高
+通常说明有长同步任务占住主线程，计划中的回调被推迟。常见来源：同步大计算、巨大 JSON 的解析或序列化、阻塞式文件写入、大量微任务，以及未清理的定时器和监听器。
+
+用 `setInterval` 里测 `performance.now()` 的差值，超过 100ms 打日志；再配合 `node --cpu-prof` 找热点。先定位是哪类任务，再决定拆分、异步化或删减。
+:::
+
+::: details 第 4 题 · 进程不退出的检查项
+按保活源逐个排查：未 `clearInterval` 的定时器、未移除的 EventEmitter 监听器、未关闭的服务器和长连接（SSE、WebSocket 要主动关闭）、未 `end`/`kill` 的子进程、永远不完成的 Promise 或流。
+
+本章列出的典型写法就是检查清单：`await new Promise(() => {})`、`server.listen(3000)`、`setInterval(() => {}, 1000)`、`child.stdin.write(data)` 后不 `end`。
+:::
+
+::: details 第 5 题 · 为什么按层定位
+Agent 是一条链：Provider 流 → 流解析成 assistant message → Agent Loop 收到 tool call → 参数校验 → 工具结果回填 → Session entry → UI/RPC 事件 → `agent_settled`。
+
+同时改多个模块会混淆因果，无法判断哪次改动起了作用，还可能把一层的问题掩盖成另一层的异常。正确做法是从下往上找到第一层异常，一次只改一个变量验证假设，修复后补测试。
+:::
+
 ## 练习
 
 1. 写一个会抛出 `TypeError` 的小脚本，完整读出错误名称、消息和调用栈。

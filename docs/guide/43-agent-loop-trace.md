@@ -198,9 +198,9 @@ assistant `message_end` 处理完成后，才开始工具 preflight。使用 `Ag
 
 ```mermaid
 flowchart TD
-    Find["查找工具"] --> Validate["解析 / 校验参数"]
-    Validate --> Start["tool_execution_start"]
-    Start --> Before["beforeToolCall"]
+    Start["tool_execution_start"] --> Find["查找工具"]
+    Find --> Validate["解析 / 校验参数"]
+    Validate --> Before["beforeToolCall"]
     Before --> Decision{"阻止?"}
     Decision -->|是| Blocked["生成阻止结果"]
     Decision -->|否| Execute["执行工具"]
@@ -427,6 +427,46 @@ rg -n "prepareNextTurn|prepareRequest|finishTurn|agent_end|tool_execution_start"
 4. `finishTurn` 的三个返回路径分别如何影响调度？
 5. 工具完成顺序和历史结果顺序为什么可能不同？
 6. 为什么 Pi 不能只依赖 `agent_end` 判断任务完成？
+
+### 参考答案
+
+::: details 第 1 题 · run 与 turn 的边界
+**run** 是一次 `prompt()` 或 `continue()` 触发的完整运行，从 `agent_start` 到 `agent_end`，内部可以包含多个 turn；**turn** 是一次模型请求及其产生的 assistant 回复、工具调用和工具结果，从 `turn_start` 到 `turn_end`。
+
+没有工具调用时，一次 run 只有一个 turn；模型连续调用工具时，一次 run 会有多个 turn。判断边界看事件：`turn_end` 只结算一轮，`agent_end` 才结算这次 run。
+:::
+
+::: details 第 2 题 · 用户消息为什么没有流式事件
+用户消息由宿主一次性构造完成，内容是完整的字符串或内容块，不存在“边生成边到达”的过程，因此没有 `message_update` 增量，只发 `message_start` 和 `message_end` 标记它进入 transcript。
+
+这两个事件的价值在于让订阅者（UI、持久化、扩展）看到消息的生命周期，而不是为了传输文本。只有 assistant 消息会经历 `text_start` / `text_delta` / `text_end` 等流式阶段；工具结果同样只有开始和结束。
+:::
+
+::: details 第 3 题 · `toolcall_end` 之后发生什么
+`toolcall_end` 表示某个工具调用的参数已经流式接收完整；随后 assistant 消息以 `message_update(done)` 收尾并发出 `message_end`，此时 `stopReason` 通常是 `toolUse`。
+
+接着进入工具 preflight：按调用顺序先发 `tool_execution_start`，再查找工具、解析并校验参数、执行 `beforeToolCall`；被允许的调用真正执行，可能产生 `tool_execution_update`，最后经 `afterToolCall` 修改并发出 `tool_execution_end`。每个结果再以 `message_start` / `message_end` 写成 `ToolResultMessage`，全部完成后才运行 `finishTurn`、发 `turn_end`。
+:::
+
+::: details 第 4 题 · `finishTurn` 的三个返回路径
+- `undefined`：保持正常调度，由循环继续判断“有工具结果 / steering / follow-up 就再请求，否则结束”。
+- `{ action: "end" }`：本轮 `turn_end` 后立即结束这次 run，不再轮询 steering、follow-up 队列。
+- `{ action: "continue" }`：确保至少再发一次 Provider 请求；如果工具结果或队列本来就会触发下一轮，不会重复制造请求。
+
+`continue` 不能无条件返回，否则每次普通回答后都会再请求一次，形成停不下来的循环；错误和 aborted 响应属于硬退出，`finishTurn` 的返回值会被忽略。
+:::
+
+::: details 第 5 题 · 完成顺序与历史顺序
+并行的工具同时启动，结束时间取决于各自的 I/O 和计算，所以 `tool_execution_end` 的到达顺序可能和声明顺序不同；但 transcript 必须可重放、可比较，工具结果要按 assistant 原始 `toolCall` 的顺序写入，并用 `toolCallId` 关联。
+
+因此“谁先执行完”只影响 UI 的实时反馈，“结果在历史中的位置”由源顺序决定。若按完成顺序落盘，同一段对话在重放时结构会变化，缓存、压缩和测试都会不稳定。
+:::
+
+::: details 第 6 题 · 为什么不能只看 `agent_end`
+`agent_end` 只是低层循环这次 run 的结束，不代表 Pi 会话已经空闲：自动重试可能马上开启新 run，Compaction 可能仍在工作，steering / follow-up 队列、扩展任务和 `agent_end` 的异步订阅者也可能是 settlement 的一部分。
+
+Pi 因此在更高层提供 `agent_settled`，表示“不会自动继续当前工作”。前端如果只等 `agent_end` 就显示完成，可能在重试开始前错误地闪现“已完成”，随后又出现新的输出。
+:::
 
 ## 练习
 

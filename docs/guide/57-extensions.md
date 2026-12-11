@@ -325,6 +325,44 @@ flowchart TD
 5. `ctx.mode` 有哪几个值？
 6. 为什么扩展权限 gate 不能替代沙箱？
 
+### 参考答案
+
+::: details 第 1 题 · factory 与 Session 生命周期
+扩展 factory 是模块默认导出的初始化函数，接收 `ExtensionAPI`，用来注册工具、命令、flag、Provider 和事件监听。它可能在从未启动 Session 的调用中运行，所以不要把长期后台资源放在 factory 里。
+
+`session_start` 适合启动长期进程、socket、watcher，读取恢复状态并向用户提示；`session_shutdown` 负责清理这些资源。这样每个 Session 的生命周期边界清晰，不会因为 factory 提前执行而泄漏句柄。
+:::
+
+::: details 第 2 题 · tool_call 与 tool_result
+`tool_call` 在 `tool_execution_start` 和参数校验之后、`execute()` 之前运行：可以读取或修改 `event.input`，也可以返回 `{ block: true, reason }` 阻止执行，因此权限 gate 应放在这里。被阻止的调用不会触发 `tool_result`，但仍会有结束事件。
+
+`tool_result` 在工具执行之后运行，可以观察或替换 `content`、`details`、错误状态、usage 等。它只能事后修正结果，不能阻止已经发生的副作用。
+:::
+
+::: details 第 3 题 · 修改参数为何不重校验
+因为 `tool_call` 本身就在 schema 校验之后触发。扩展对 `event.input` 的修改发生在校验完成之后，Pi 不会为这份新参数重新跑完整校验，否则等于在校验后又开一个入口。
+
+这意味着修改后的参数可能缺字段、类型不符或语义危险，必须由扩展自己保证安全。也正因如此，能阻止就应在 `tool_call` 里阻止，而不是先放过去再在 `tool_result` 里补救。
+:::
+
+::: details 第 4 题 · 用 custom entry 保存状态
+把状态写成 Session entry：`pi.appendEntry("todo-state", { items: [] })` 会把它追加进当前 Session 的 JSONL，切换 Session、fork 或恢复后仍然存在。
+
+恢复时不要读全局变量，而应从当前 Session 读回，例如遍历 `ctx.sessionManager.getBranch()`，从后往前找 `entry.type === "custom"` 且 `entry.customType === "todo-state"` 的记录。`custom` entry 不进入模型上下文；若希望模型看到状态，应使用 `custom_message` 或显式发送消息。Session 不是对象存储，不要塞入大二进制。
+:::
+
+::: details 第 5 题 · ctx.mode 的四种取值
+`ctx.mode` 的取值是 `"tui" | "rpc" | "json" | "print"`；`ctx.hasUI` 在非交互模式通常为 `false`。
+
+扩展不能只看“有没有终端”就假设能交互：`print` 和 `json` 里 `confirm()` 不会弹窗。应先检查 `ctx.hasUI`，或设计无交互的降级路径，例如直接拒绝危险操作并通过日志或 `notify` 记录原因。
+:::
+
+::: details 第 6 题 · gate 不能替代沙箱
+因为扩展与 Pi 同进程，拥有相同的操作系统权限：能读提示词和 Session 历史、访问文件、读环境变量和凭据、启动进程与网络连接、修改工具调用和结果。
+
+`tool_call` 里的字符串包含检查也不是完整 shell 解析，大小写、换行、变量展开、脚本文件和包装命令都可能绕过。扩展 gate 适合确认和减少意外操作，真正的隔离仍要靠容器、受限账户、只读文件系统或远程执行环境。
+:::
+
 ## 练习
 
 1. 写一个最小扩展，在 `session_start` 打印当前模式。

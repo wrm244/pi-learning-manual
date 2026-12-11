@@ -408,6 +408,38 @@ node /tmp/promise-order.mjs
 4. `Promise.all` 有一个失败时，其他任务会自动取消吗？
 5. `Promise.any` 与 `Promise.race` 的区别是什么？
 
+### 参考答案
+
+::: details 第 1 题 · 执行器同步运行
+executor 是同步执行的：`new Promise(executor)` 在构造时立刻调用 `executor`，`resolve` / `reject` 只是登记结果。真正延后的是 `.then` 回调，它被放入微任务队列。
+
+因此示例的输出顺序是 `A`、`B`、`C`、最后才是 `D value`。不要把“创建了 Promise”当成“回调已经执行”，否则会误判初始化副作用的先后顺序。
+:::
+
+::: details 第 2 题 · 不返回就断链
+`then` 回调的返回值决定下一个 Promise 的状态。没有 `return` 时返回 `undefined`，链会立刻以 `undefined` 继续，内部那个 Promise 完全脱链：`wrong()` 在内部任务完成前就结束了。
+
+如果内部 Promise 后来 reject，它没有接到外层链上，会变成未处理的 rejection。规则是：返回普通值，下一环收到该值；返回 Promise，链等它完成；不返回，链拿到 `undefined`。
+:::
+
+::: details 第 3 题 · 结果按输入顺序
+`Promise.all` 的结果数组按输入数组的位置排列，不按完成顺序。`delay("slow", 300)` 与 `delay("fast", 100)` 并发时，先完成的是 fast，但输出仍是 `["slow", "fast"]`。
+
+这正是 Pi 的 `agent-loop.ts` 能安全并行的原因：工具结果按 assistant 原始 `toolCall` 的顺序生成，第二个工具先结束也不会让结果和 `toolCallId` 错配。总耗时接近最慢的那个任务。
+:::
+
+::: details 第 4 题 · 失败不自动取消
+不会。`Promise.all` 在第一个 rejection 时立刻让聚合 Promise 变为 rejected，但其余任务已经在运行，不会被自动停止，它们仍可能完成、产生副作用，甚至之后产生未处理的 rejection。
+
+Promise 本身没有 `cancel()`。要真正停止，必须把同一个 `AbortSignal` 传给底层 API（如 `fetch`），由底层操作观察到信号后退出；不传信号时只能等它自己结束。
+:::
+
+::: details 第 5 题 · any 与 race 的语义
+`Promise.race` 取第一个 settle 的结果，成功或失败都算“赢”；因此常用于超时：`timeoutAfter(3000)` 先 reject，整体就 reject。
+
+`Promise.any` 只认第一个成功；某个任务失败会被忽略，只有全部失败才 reject，错误是携带所有原因的 `AggregateError`。选哪个取决于业务问题是“最快结束”还是“最快成功”，两者不能混用。
+:::
+
 ## 练习
 
 1. 写三个延迟函数，让完成时间分别为 300、100、200 毫秒，比较 `Promise.all` 的输出顺序和日志时间。

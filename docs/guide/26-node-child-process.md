@@ -305,6 +305,38 @@ child.stdin.end("hello\\n");
 4. 杀死 shell 为什么不等于杀死所有后代进程？
 5. 子进程的大输出应该如何限制？
 
+### 参考答案
+
+::: details 第 1 题 · spawn 与 exec 的区别
+`spawn` 直接启动可执行文件，参数是数组，stdout/stderr 以流的形式给你，不经过 shell，也不缓冲，适合长任务和大输出，代价是要自己收集输出、自己判断退出码。
+
+`exec` 通过 shell 执行整条命令字符串，并把全部输出缓冲成字符串返回，受 `maxBuffer` 限制，适合输出很小的简单脚本。需要“程序名 + 参数数组”时优先 `spawn` 或 `execFile`，因为后者同样不经过 shell。
+:::
+
+::: details 第 2 题 · 为什么用参数数组
+`spawn("git status " + userInput, { shell: true })` 会把用户输入交给 shell 重新解析：空格会切开参数，引号会改变分组，`;`、`&&`、`$(...)` 和重定向都会被执行，这就是命令注入。
+
+数组形式由 `spawn` 直接映射到 `execve` 的参数表，每个元素就是一个 argv 项，shell 不参与，边界固定。确实需要管道、通配符或内建命令时才开 `shell: true`，并对输入做严格 allowlist。
+:::
+
+::: details 第 3 题 · exit 与 close
+`exit` 在子进程本身退出时触发，此时 stdio 流里可能还有没读完的数据。`close` 在子进程退出且所有 stdio 流都关闭之后触发，所以收集最终输出应该等 `close`。
+
+参数含义也不同：正常退出时 `code` 是数字退出码；被信号终止时 `code` 通常是 `null`，`signal` 给出信号名（例如 `SIGTERM`）。判断失败要同时看两者，`code !== 0` 也可能只是命令用退出码表达业务结果。
+:::
+
+::: details 第 4 题 · 杀死 shell 不等于杀死后代
+`shell: true` 时 `spawn` 出来的是 shell 进程，真正的命令是 shell 的子进程。`child.kill("SIGTERM")` 只把信号发给 shell，shell 死掉后它的子进程可能被 init 收养并继续运行。
+
+另外 `SIGTERM` 只是请求终止，程序可以捕获并忽略；宽限期过后往往要升级到 `SIGKILL`。所以生产实现需要进程树终止策略，而不是一次 `kill`。Pi 的 `packages/coding-agent/src/core/tools/bash.ts` 就使用进程树终止 helper，并为超时、取消和 shell 退出分别建模。
+:::
+
+::: details 第 5 题 · 限制子进程大输出
+不要无条件 `output += chunk`：先 `setEncoding("utf8")` 把数据统一成字符串，避免 Buffer 与字符串相加时的隐式转换；再设一个最大字节数或字符数。
+
+超过上限就停止累积、截断并明确说明“还有更多”，而不是静默丢弃；或者干脆不累积，把流直接转发给下游消费者。工具输出尤其要这样处理，否则一次命令就可能把内存和模型上下文同时撑爆，Pi 的工具输出累积器正是为此做截断。
+:::
+
 ## 练习
 
 1. 用 `spawn` 运行 `node -e "console.log('hi')"`，分别打印 `exit` 和 `close` 的参数。

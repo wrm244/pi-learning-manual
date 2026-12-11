@@ -337,6 +337,32 @@ rg -n "export type Message|export type StopReason|interface Usage" packages/ai/s
 5. 为什么保存 `usage` 和 `stopReason` 对调试很重要？
 6. 发生 `length` 时，直接重试可能有什么风险？
 
+### 参考答案
+
+::: details 第 1 题 · 无状态服务端与历史重发
+模型是无状态函数：服务端不保留你上一轮请求的变量，也不替你维护一段永远有效的对话。“连续聊天”是客户端每次把历史消息重新组装后完整发送。第二次请求里是 `[用户: 我叫小林, 助手: 你好，小林, 用户: 我叫什么？]`，模型才可能答出“小林”。Pi 的 Session 文件正是保存这条历史的记录，Agent Loop 之后再把它组装成下一次请求。只发最后一条用户输入，模型就没有可依赖的“记忆”。
+:::
+
+::: details 第 2 题 · 上下文窗口与输出上限
+`contextWindow` 是一次请求大致能容纳的输入与输出 token 总上限；`maxTokens` 是本次生成最多允许多少输出 token。输入很长时必须给输出留空间，还要给系统提示、工具 JSON Schema、历史消息留预算，所以只比较“最后一次用户输入”没有意义。请求超过窗口时 Provider 一般返回错误，Pi 交给上层识别并可能触发 Compaction，而不是简单地把历史删掉。
+:::
+
+::: details 第 3 题 · 文本与工具调用的混合
+可以。`AssistantMessage.content` 是多个有序内容块，`thinking`、`text`、`toolCall` 能同时出现，典型顺序是“先说一句，再调用工具”。文本与工具调用并不互斥，不能假设“有 toolCall 就没有文本”。持久化时要保留完整块顺序，UI 才能正确展示模型先说了什么、再调用了什么。
+:::
+
+::: details 第 4 题 · toolUse 只是请求
+`toolUse` 是 `stopReason` 的取值，意思是“模型要求宿主执行工具”，不是“工具已经成功返回”。真正执行发生在 Agent Loop：查找工具、校验参数、运行 `beforeToolCall`、调用 `execute`，结果再作为 `toolResult` 消息回填。工具可能失败、被拦截或根本不存在，这些都以 `isError` 结果体现，而模型那一轮的 `stopReason` 依然是 `toolUse`。
+:::
+
+::: details 第 5 题 · usage 与 stopReason 的审计价值
+`usage` 记录 input、output、cacheRead、cacheWrite、totalTokens 与 cost，能回答“这次花了多少、缓存有没有命中、预算为什么突然变大”；`stopReason` 记录这一轮为什么结束。两者合起来才能给异常回答归因：是自然结束、被输出上限截断、请求工具但还没执行，还是请求失败被取消。缺了它们，只能看到“回复看起来不对”，无法复核成本与失败原因。
+:::
+
+::: details 第 6 题 · length 截断后重试的风险
+`length` 表示达到输出上限，回复可能被截断，工具调用的参数 JSON 也可能只写了一半。直接原样重试往往再次撞上限，形成反复失败与重复计费；如果重试逻辑把半截工具调用当成合法内容，还可能执行参数不完整的调用。更稳的做法是先缩小请求（裁剪历史、压缩工具输出）或调整输出预算、分段生成，并把截断消息里的工具调用标记为失败。
+:::
+
 ## 练习
 
 1. 用 JSON 写出一次包含 system、user、assistant 和 toolResult 的请求快照。

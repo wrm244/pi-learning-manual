@@ -252,6 +252,38 @@ node dist/main.js
 4. 为什么 `.d.ts` 不能替代运行时参数校验？
 5. NodeNext 下相对导入为什么需要扩展名？
 
+### 参考答案
+
+::: details 第 1 题 · `noEmit` 与 `outDir`
+`noEmit: true` 让 tsc 只检查类型、不产出任何文件，根 `tsconfig.json` 用它做全仓类型检查。`outDir: "./dist"` 指定构建产物的输出目录，配合 `rootDir: "./src"` 由 `tsconfig.build.json` 使用，生成 `dist/*.js` 和 `.d.ts`。
+
+所以 `tsc --noEmit` 与 `tsc -p tsconfig.build.json` 是两个动作：前者检查，后者构建。
+:::
+
+::: details 第 2 题 · 构建配置为什么指向 `dist`
+构建配置里的 `paths` 指向依赖包的 `dist/*.d.ts`，是按真实发布形态解析：当前包消费的是对方的公共声明文件。这也意味着构建必须按依赖顺序进行，否则会看到不存在的声明文件。
+
+若指向 `src`，会绕过包边界、把对方内部实现拉进类型检查，还会让构建顺序问题被掩盖。正确做法是先构建依赖，再构建当前包。
+:::
+
+::: details 第 3 题 · `import type` 的作用
+类型在运行时不存在。用普通 `import { AgentEvent }` 只导入类型，转译后可能留下一个运行时不存在的导入，或意外触发模块副作用。
+
+`import type` 明确声明这行只用于类型、可以完全擦除；`verbatimModuleSyntax` 会强制这种写法。只有需要运行时值的导入才用普通 `import`。
+:::
+
+::: details 第 4 题 · `.d.ts` 不是运行时校验
+`.d.ts` 只描述编译期的类型形状，运行时没有任何检查代码。JSON 数据、工具参数、扩展输入都可能不符合声明，JavaScript 调用方也能直接绕过类型。
+
+所以边界输入仍需 schema 或手工检查，例如 `parsePrompt` 要确认是非空字符串。类型检查通过，只代表源码里的静态使用没矛盾，不代表数据合法。
+:::
+
+::: details 第 5 题 · NodeNext 与扩展名
+Node ESM 解析相对导入时按真实文件名查找，不像打包器那样自动补 `.js`。所以源码写 `./agent-loop.ts`，构建时由 `allowImportingTsExtensions` 和 `rewriteRelativeImportExtensions` 把它改写为 `.js`。
+
+不写扩展名在 NodeNext 下会解析失败。这也是为什么在 Pi 源码里看到 `.ts` 导入是正常的。
+:::
+
 ## 练习
 
 1. 在临时目录创建 `tsconfig.json`，分别运行 `tsc --noEmit` 和 `tsc`，比较生成物。

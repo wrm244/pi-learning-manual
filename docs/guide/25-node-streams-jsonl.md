@@ -316,6 +316,49 @@ for await (const line of lines) {
 4. JSONL 的坏行应该如何处理？
 5. 流式 delta 与最终 message 有什么不同？
 
+### 参考答案
+
+::: details 第 1 题 · chunk 边界不是消息边界
+chunk 的切分由底层 I/O 决定，和业务记录边界无关：一条消息可能跨多个 chunk 到达，一个 chunk 也可能包含好几条消息。比如 `{"type":"te`、`xt","delta":"hel`、`lo"}\n{"type":"done"}\n`。
+
+每收到一块就 `JSON.parse` 会让前两次都失败。正确做法是维护 `pending` 缓冲，循环用 `indexOf("\n")` 取出所有完整行，剩下的留到下一次；流结束后还要检查 `pending`，因为文件末尾可能没有换行。
+:::
+
+::: details 第 2 题 · 背压
+背压是下游消费不过来时向上游发出的减速信号。`write()` 返回 `false` 表示可写流内部缓冲区已经满了，生产者应停下等 `drain` 事件，再继续写。
+
+```js
+if (!output.write(chunk)) {
+  await new Promise((resolve) => output.once("drain", resolve));
+}
+```
+
+无视返回值继续写，数据会全部堆在内存里，最后把进程撑爆。这个机制让快生产者和慢消费者能够配对，而不是靠缓冲掩盖速度差。
+:::
+
+::: details 第 3 题 · readline 为什么不够严格
+`readline` 面向终端交互和普通文本行读取，它除了 `\n` 还会识别 `U+2028`、`U+2029` 等 Unicode 行分隔符；而 JSONL 协议只应把 LF 当作记录边界。
+
+如果一条 JSON 字符串里合法地包含 `U+2028`（JSON 允许它不被转义），`readline` 会把它切成两行，两半都无法解析。Pi 的 RPC 文档因此要求按字节流或 UTF-8 流读取 stdout，只按 LF 拆分；真正的严格实现要自己维护缓冲和单行长度上限。
+:::
+
+::: details 第 4 题 · 坏行的处理策略
+先 `try { JSON.parse(line) } catch`，把它包装成一条解析错误记录（保留原始行和 `error.message`），而不是让一个异常中断整个流。是否继续取决于场景：
+
+- 日志：跳过并记录。
+- RPC 协议：返回解析错误给对端。
+- Session：必须谨慎，不能静默丢掉关键历史；Pi 会跳过格式错误的行，并在文件末尾缺少换行时补上后继续追加。
+- 测试：直接失败。
+
+另外要区分“解析失败”和“协议未知”，前者是坏数据，后者可能是版本差异。
+:::
+
+::: details 第 5 题 · delta 与最终 message
+delta 是流事件里的增量片段，它的用途是让 UI 边生成边显示；它不是完整回复，可能被任意切断，也不保证单独可读。最终 message 是一个完整对象，用于写入 Session、重放和业务判断。
+
+两者不能互相替代：把每个 delta 当成完整回复会得到一堆碎片；只等最终消息又会失去实时反馈。判断“这一轮结束了”应等 `done` 事件或最终 message，而不是数最后一个 delta。
+:::
+
 ## 练习
 
 1. 写一个 `splitLines(stream)`，只按 LF 拆分，并记录每行长度。
