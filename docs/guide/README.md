@@ -33,24 +33,24 @@
 
 | 当前状态 | 建议起点 |
 |---|---|
-| 还没有独立写过几十行 JavaScript | `00` → `02` → `03` → `04` → `05` → `10` |
-| 会写 JavaScript，但没写过 Node 服务 | `05` → `20` → `27` → `40` |
-| 会 Node，想理解 Agent | `05` → `40` → `43` → `47` → `54` |
-| 想读 Pi 源码，但不熟悉仓库 | `00` → `01` → `05` → `10` → `43` → `52` |
+| 还没有独立写过几十行 JavaScript | `00` → `02` → `03` → `04` → `05` → `06` → `10` |
+| 会写 JavaScript，但没写过 Node 服务 | `05` → `06` → `20` → `27` → `35` → `39` |
+| 会 Node，想理解 Agent | `05` → `39` → `40` → `43` → `47` → `54` |
+| 想读 Pi 源码，但不熟悉仓库 | `00` → `01` → `05` → `10` → `35` → `43` → `52` |
 
 这里的 `05` 是第 5 章的“先看懂一次 Agent 请求”。它只用假数据，不需要 API Key。先看到终点长什么样，再补语言细节，后面读异步和源码时不容易迷路。
 
 ### 路线 A：零基础完整路线
 
-按编号顺序读。先完成 `03`、`04`、`05` 和 `10` 到 `34`，再读 `40` 到 `61`，最后做 `80` 到 `87` 的练习。适合时间充足、想真正掌握 Agent 开发和 Node 全栈的读者。
+按编号顺序读。先完成 `03` 到 `06` 和 `10` 到 `37`，再读 `39` 到 `61`，最后做 `69`、`78` 到 `89` 的服务化与实战章节。适合时间充足、想真正掌握 Agent 开发和 Node 全栈的读者。
 
 ### 路线 B：先理解 Agent，再补基础
 
-先读 `00`、`01`、`05`、`40` 到 `49`，建立 Agent 心智模型；再回到 `10` 到 `34` 补 JavaScript 和 Node；最后读 `50` 到 `61` 对照 Pi 源码。
+先读 `00`、`01`、`05`、`39` 到 `49`，建立 Agent 心智模型；再回到 `06`、`10` 到 `37` 补 JavaScript、Node 和边界设计；最后读 `50` 到 `61`、`88`、`89` 对照源码并做实战。
 
 ### 路线 C：只读 Pi 源码
 
-至少先读 `05`、`10`、`12`、`14`、`15`、`16`、`20`、`25`、`31`，然后按 `43`、`47`、`48`、`51`、`52`、`53`、`54`、`57` 的顺序阅读。遇到不熟悉的语法再回查基础章节。
+至少先读 `05`、`06`、`10`、`12`、`14`、`15`、`16`、`20`、`25`、`31`、`35`，然后按 `39`、`43`、`47`、`48`、`51`、`52`、`53`、`54`、`57` 的顺序阅读。遇到不熟悉的语法再回查基础章节。
 
 ## 建议学习方法
 
@@ -74,6 +74,7 @@
 - [第 3 章 终端、命令与读代码的起步方法](03-terminal-and-reading-code.md)
 - [第 4 章 第一次写 JavaScript](04-js-first-steps.md)
 - [第 5 章 先看懂一次 Agent 请求](05-first-agent-request.md)
+- [第 6 章 JavaScript 异步思维入门](06-js-asynchronous-thinking.md)
 
 ### 第一部分 JavaScript 基础
 
@@ -108,9 +109,13 @@
 - [第 32 章 测试：node:test 与真实边界](32-testing.md)
 - [第 33 章 Monorepo 构建顺序与包边界](33-monorepo-build.md)
 - [第 34 章 安全、信任与沙箱](34-security-trust-sandbox.md)
+- [第 35 章 Node 模块解析与包边界](35-node-modules-internals.md)
+- [第 36 章 边界校验与错误设计](36-validation-error-design.md)
+- [第 37 章 Node 日志与可观测性](37-node-logging-observability.md)
 
 ### 第四部分 Agent 原理
 
+- [第 39 章 接入 Provider：从请求到 SDK 边界](39-llm-provider-integration.md)
 - [第 40 章 LLM、Token 与消息](40-llm-basics.md)
 - [第 41 章 Tool Calling 工具调用](41-tool-calling.md)
 - [第 42 章 流式响应与事件](42-streaming-events.md)
@@ -146,6 +151,7 @@
 - [第 66 章 Env 远程执行环境](66-env.md)
 - [第 67 章 Schema 与运行时校验](67-schema.md)
 - [第 68 章 Telemetry 显式遥测](68-telemetry.md)
+- [第 69 章 事件驱动服务设计](69-event-driven-services.md)
 
 ### 第七部分 Node 全栈
 
@@ -157,6 +163,8 @@
 - [第 75 章 React UI 与流式渲染](75-react-ui.md)
 - [第 76 章 编写 MCP Server](76-mcp-server.md)
 - [第 77 章 部署、打包与运维](77-deploy-packaging.md)
+- [第 78 章 Run 生命周期与状态机](78-run-lifecycle.md)
+- [第 79 章 流、背压与事件缓冲](79-streams-backpressure.md)
 
 ### 第八部分 实战与查漏补缺
 
@@ -168,6 +176,8 @@
 - [第 85 章 调试与故障排查](85-debugging.md)
 - [第 86 章 源码阅读地图](86-source-reading-map.md)
 - [第 87 章 分级练习册](87-exercises.md)
+- [第 88 章 实战：写一个 JSONL CLI Agent](88-cli-jsonl-agent.md)
+- [第 89 章 实战：写一个 HTTP + SSE Agent Server](89-http-agent-server.md)
 
 ### 附录
 

@@ -1,0 +1,260 @@
+# 第 79 章 流、背压与事件缓冲
+
+## 本章目标
+
+Node 服务里很多问题不是“不会写流”，而是“没有尊重背压”。本章把第 25 章的 Stream 基础推进到真实服务设计：
+
+- 为什么 `write()` 会返回 `false`。
+- `drain`、`pipe` 和 `for await` 分别解决什么问题。
+- SSE 和日志流中怎样限制缓冲。
+- Agent 事件风暴怎样合并、丢弃或限流。
+- 怎样避免慢消费者拖垮整个进程。
+
+## 前置知识
+
+先读第 25、27、28、69 章。需要理解 Readable、Writable、`readline` 和 SSE。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| 背压 | 消费者处理不过来时，生产者应减速 |
+| highWaterMark | 流内部缓冲区的软上限 |
+| drain | 缓冲区排空后可继续写入的事件 |
+| backpressure | Node 中背压机制的英文术语 |
+| buffer | 临时保存尚未处理的数据 |
+| drop | 主动丢弃低价值数据 |
+| coalesce | 合并多个相邻更新 |
+
+## 一个常见错误
+
+```js
+for await (const event of agentEvents) {
+  response.write(`${JSON.stringify(event)}\n`);
+}
+```
+
+这段代码在事件少时正常。事件密集、客户端慢时，`response.write()` 会把数据堆在 Node 内部缓冲区。缓冲区不断增长，最终内存上升。
+
+`write()` 的返回值很重要：
+
+```js
+const canContinue = response.write(line);
+
+if (!canContinue) {
+  await once(response, "drain");
+}
+```
+
+`false` 不是说写入失败，而是说“缓冲区已经到水位线，请先暂停”。
+
+## 背压时序
+
+```mermaid
+sequenceDiagram
+    participant Producer as 事件生产者
+    participant Stream as Writable
+    participant Consumer as 慢客户端
+
+    Producer->>Stream: write() -> true
+    Producer->>Stream: write() -> true
+    Producer->>Stream: write() -> false
+    Note over Producer: 暂停生产
+    Stream->>Consumer: 逐步发送
+    Stream-->>Producer: drain
+    Note over Producer: 恢复生产
+```
+
+这就是背压的核心。它不会自动暂停你的业务循环，除非你检查返回值或正确使用 `pipe`。
+
+## `pipe` 为什么更安全
+
+```js
+readable.pipe(writable);
+```
+
+`pipe` 会帮你在内部处理 `drain` 和暂停读取。手写转发时，需要自己处理。
+
+Node 18+ 也可以使用：
+
+```js
+import { pipeline } from "node:stream/promises";
+
+await pipeline(readable, transform, writable);
+```
+
+`pipeline` 还会传递错误并清理资源，适合文件复制、日志转发和协议转换。
+
+## JSONL 逐行读取
+
+事件流经常以 JSONL 形式传输。不要等到全部收到后再 `split("\n")`。
+
+```js
+import { createInterface } from "node:readline";
+
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+for await (const line of lines) {
+  if (!line.trim()) continue;
+  const event = JSON.parse(line);
+  handle(event);
+}
+```
+
+`readline` 会处理跨 chunk 的不完整行。这比手动按 chunk 拼接简单得多。
+
+## 分块不等于一行
+
+TCP 和文件流只保证字节顺序，不保证每次 `data` 事件正好是一行：
+
+```text
+chunk 1: {"type":"agent_st
+chunk 2: art"}\n{"type":"message_update"
+```
+
+如果直接 JSON.parse 每个 chunk，会失败。解决方式：
+
+1. 用 `readline`。
+2. 或维护一个字符串缓冲区，遇到 `\n` 再处理。
+
+## SSE 的背压
+
+SSE 响应本质上是一个长连接的 Writable。发送前检查返回值：
+
+```js
+import { once } from "node:events";
+
+async function writeSse(response, event) {
+  const frame = `data: ${JSON.stringify(event)}\n\n`;
+
+  if (!response.write(frame)) {
+    await once(response, "drain");
+  }
+}
+```
+
+还要处理客户端断开：
+
+```js
+response.on("close", () => {
+  unsubscribe();
+});
+```
+
+否则 Agent 继续给不存在的客户端生成事件，浪费资源。
+
+## Agent 事件风暴
+
+模型流式输出可能每个 token 一个 delta。工具输出又可能一次产生几 MB 文本。直接转发会产生事件风暴。
+
+常见策略：
+
+| 策略 | 适用场景 | 代价 |
+|---|---|---|
+| 原样转发 | 调试、小流量 | 网络和 UI 压力大 |
+| 时间窗口合并 | 文本 delta | 略微延迟 |
+| 按大小截断 | 工具输出 | 信息丢失，需要提示 |
+| 只发摘要 | 大文件、长日志 | 不能看到细节 |
+| 丢弃旧状态更新 | 光标、动画类事件 | 只适合可丢失事件 |
+
+文本 delta 的时间窗口合并示例：
+
+```js
+let pending = "";
+let timer;
+
+function queueDelta(delta) {
+  pending += delta;
+
+  if (!timer) {
+    timer = setTimeout(() => {
+      emitTextDelta(pending);
+      pending = "";
+      timer = undefined;
+    }, 16);
+  }
+}
+```
+
+这不是 Pi 内部实现，只是说明“合并”如何工作。真实项目还要处理 flush、结束事件和错误。
+
+## 有界队列
+
+如果必须异步转发事件，就用有上限的队列：
+
+```text
+生产者 -> bounded queue -> 发送 worker -> 客户端
+```
+
+队列满时可以选择：
+
+1. 等待空位，施加背压。
+2. 丢弃低优先级事件。
+3. 合并同类事件。
+4. 断开慢消费者。
+
+不要选择无限增长。无限队列只是把问题推迟到内存耗尽。
+
+## 竞态：关闭时还有事件
+
+客户端断开、Agent 结束和队列 flush 可能同时发生。关闭顺序要显式：
+
+```mermaid
+flowchart TD
+    Close["收到 close / abort"] --> Unsub["停止订阅新事件"]
+    Unsub --> Flush["flush 必要尾事件"]
+    Flush --> End["end response / 释放资源"]
+```
+
+Pi 层等待 `agent_settled` 后再关闭 run，能减少尾部事件丢失。第 78 章的状态机在这里发挥作用。
+
+## 大工具输出
+
+工具输出很容易成为最大流量源：
+
+- `read` 大文件。
+- `bash` 产生长日志。
+- MCP server 返回大 JSON。
+
+服务端应限制：
+
+```text
+单次 tool result 最大字符数
+单层数组最大元素数
+单行最大长度
+总事件数
+```
+
+超出时返回截断提示，并告诉模型可以使用更窄的查询。Pi 的工具和 Codemode 都有“控制进入模型上下文的数据量”的设计思想，第 44、59 章已经讲过。
+
+## 实验：观察 `write()` 返回 false
+
+写一个大循环向 stdout 写入，记录第一次 `false` 出现前写了多少行：
+
+```js
+let count = 0;
+
+while (count < 100000) {
+  const ok = process.stdout.write(`${count}\n`);
+  count += 1;
+
+  if (!ok) {
+    console.error(`backpressure at ${count}`);
+    break;
+  }
+}
+```
+
+把输出重定向到慢消费者或文件，观察阈值变化。结论不是记住具体数字，而是确认背压由消费者速度和水位线共同决定。
+
+## 自测
+
+1. `write()` 返回 `false` 的含义是什么？
+2. 为什么不能把每个 TCP chunk 当完整 JSONL 行？
+3. `pipeline()` 比手写 `pipe` 多解决了什么问题？
+4. SSE 慢客户端为什么可能造成内存增长？
+5. 哪些 Agent 事件适合合并或丢弃，哪些不能？
+
+## 下一章
+
+第 80 章开始实战：从零实现一个迷你 Agent。前面所有基础会在这里第一次完整合流。

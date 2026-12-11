@@ -1,0 +1,247 @@
+# 第 78 章 Run 生命周期与状态机
+
+## 本章目标
+
+Agent 服务最怕“看起来结束了，其实还在跑”。本章把一次 run 的生命周期拆成明确状态：
+
+- queued、running、settled、failed、cancelled 分别代表什么。
+- 自动重试、Steering、Follow-up 和 compaction 期间状态怎样变化。
+- 为什么不能用 `agent_end` 作为最终完成。
+- HTTP API 和 UI 怎样显示这些状态。
+
+这是第 46 章 settled 概念的工程化落地，也是第 84 章全栈 Agent 的必备基础。
+
+## 前置知识
+
+先读第 43、46、47、48、49、61、69 章。需要理解 Agent Loop、settled、Session 和事件流。
+
+## 关键术语
+
+| 术语 | 含义 |
+|---|---|
+| run | 一次由用户命令触发的完整 Agent 执行 |
+| turn | run 中一次模型请求及其工具处理 |
+| queued | 已接受但尚未开始 |
+| running | 正在执行模型、工具或自动恢复逻辑 |
+| settled | 没有自动后续工作 |
+| cancelled | 被显式取消 |
+| failed | 不可恢复失败 |
+
+## 为什么需要状态机
+
+如果服务只有一个 `isRunning` 布尔值，很快会遇到这些问题：
+
+- 请求刚提交但还没开始，显示成什么？
+- 模型请求失败后正在自动重试，显示成什么？
+- `agent_end` 后又发生 compaction，界面要不要显示“运行中”？
+- 用户取消后，工具还在退出中，是否允许再次提交？
+
+布尔值表达不了这些状态。使用明确状态机：
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: 接受命令
+    queued --> running: 开始执行
+    running --> running: 重试 / Steering / Follow-up / Compaction
+    running --> settled: agent_settled
+    running --> failed: 不可恢复错误
+    running --> cancelled: abort 完成
+    queued --> cancelled: 入队时取消
+    settled --> queued: 新命令
+```
+
+## queued 不是 running
+
+命令被接受只是服务端记录了意图。此时可能还在：
+
+- 等待前一个 run 结束。
+- 等待模型并发额度。
+- 等待 compaction 完成。
+- 等待 worker 启动。
+
+把 queued 显示成 running 会导致两个错误：
+
+1. UI 打开取消按钮，但还没有真正可取消的执行。
+2. 客户端认为模型已经开始产生结果，却收不到事件。
+
+正确做法是返回 `runId` 和状态 `queued`，再通过事件流观察 `agent_start`。
+
+## running 包含自动后续工作
+
+`running` 不等于“模型正在请求”。它可能包含：
+
+```text
+transformContext
+convertToLlm
+provider stream
+tool execution
+auto retry
+compaction
+branch summary
+follow-up
+steering
+queue drain
+```
+
+Pi 的 `agent_end` 表示一次 Agent run 的某个结束点，但不保证产品层没有后续工作。自动重试、compaction 和队列消息可能继续。Pi 层应以 `agent_settled` 作为最终空闲边界。
+
+## 一个最小状态机
+
+```js
+const transitions = {
+  queued: ["running", "cancelled"],
+  running: ["settled", "failed", "cancelled"],
+  settled: ["queued"],
+  failed: ["queued"],
+  cancelled: ["queued"]
+};
+
+function transition(current, next) {
+  if (!transitions[current]?.includes(next)) {
+    throw new Error(`invalid transition: ${current} -> ${next}`);
+  }
+  return next;
+}
+```
+
+真实系统还应记录原因：
+
+```js
+{
+  status: "failed",
+  reason: "PROVIDER_AUTH_INVALID",
+  settledAt: "2026-12-11T10:00:00.000Z"
+}
+```
+
+## 事件到状态的映射
+
+| 事件 | 状态变化 |
+|---|---|
+| 命令被接受 | 无 -> queued |
+| `agent_start` | queued -> running |
+| `auto_retry_start` | running 保持 |
+| `compaction_start` | running 保持 |
+| `agent_end` | running 保持，等待产品层判断 |
+| `agent_settled` | running -> settled |
+| 不可恢复错误 | running -> failed |
+| abort 完成 | running/queued -> cancelled |
+
+关键点是 `agent_end` 不改变最终状态。只有一个明确的 settled 边界能让 UI 和 API 得出一致结论。
+
+## Steering 与 Follow-up 对状态的影响
+
+第 46 章说过：
+
+- Steering 插入当前运行。
+- Follow-up 在当前运行结束后处理。
+
+两者都不意味着开启一个完全独立的用户 run。它们属于当前忙状态的延续。API 设计上有两种选择：
+
+1. 把它们建模成当前 run 的内部输入。
+2. 把它们建模成排队的新 run，但复用同一 session。
+
+Pi 的 `steer()` 和 `followUp()` 返回 `queued` 或 `handled`。无论选择哪种 API 表达，都要在 UI 上说清：用户消息会不会改变当前回答，还是等当前回答结束后才生效。
+
+## 取消不是立刻结束
+
+取消流程通常是：
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server
+    participant Agent
+    participant Tool
+
+    Client->>Server: cancel(runId)
+    Server->>Agent: abort()
+    Agent->>Tool: AbortSignal abort
+    Tool-->>Agent: 清理并退出
+    Agent-->>Server: run stopped
+    Server-->>Client: status=cancelled
+```
+
+取消期间状态仍是 `running`，直到资源和事件都收尾。否则客户端会认为可以安全地启动新 run，旧工具却还在后台写文件。
+
+## 失败与取消的区别
+
+| 情况 | 状态 |
+|---|---|
+| 用户主动停止 | cancelled |
+| Provider 认证失败且无法恢复 | failed |
+| 工具失败但结果已回填给模型 | running 继续 |
+| 自动重试全部失败 | failed |
+| compaction 失败但可继续原上下文 | 视实现保持 running 或 failed |
+
+不要把 `isError: true` 的 tool result 直接映射成 run failed。工具失败是 Agent 可以处理的输入。
+
+## API 设计示例
+
+```text
+POST /api/runs
+{
+  "sessionId": "s_1",
+  "prompt": "检查测试为什么失败"
+}
+
+response:
+{
+  "runId": "r_1",
+  "status": "queued"
+}
+
+GET /api/runs/r_1
+{
+  "runId": "r_1",
+  "status": "running",
+  "startedAt": "...",
+  "lastEventSequence": 42
+}
+
+POST /api/runs/r_1/cancel
+response: { "accepted": true }
+```
+
+客户端最终通过 `agent_settled` 事件或查询 API 看到 `settled`。
+
+## 持久化状态
+
+run 状态应写入持久存储，至少包含：
+
+| 字段 | 用途 |
+|---|---|
+| runId | 标识一次执行 |
+| sessionId | 关联会话 |
+| status | 当前状态 |
+| requestId | 幂等与追踪 |
+| createdAt | 排队时间 |
+| settledAt | 完成时间 |
+| lastEventSequence | 恢复事件流 |
+| failureCode | 失败原因 |
+
+服务重启后，状态为 running 的 run 不一定还能继续。它可能被标记为 failed 或 cancelled，并明确告知客户端。不要静默丢弃。
+
+## 实验：用状态机改造假 Agent
+
+给第 5 章的假 Agent 加一个 `status` 字段：
+
+1. 收到 prompt 后设为 `queued`。
+2. 循环开始前设为 `running`。
+3. 每次工具失败保持 `running`。
+4. 最终文本生成后设为 `settled`。
+5. 达到最大轮数设为 `failed`。
+
+完成标准：打印每一步状态，且不存在从 `running` 直接回到 `queued` 的非法转换。
+
+## 自测
+
+1. 为什么 `agent_end` 不能作为最终完成状态？
+2. queued 和 running 的区别是什么？
+3. 工具失败为什么通常不等于 run failed？
+4. 取消期间为什么仍可能是 running？
+5. run 状态为什么要持久化？
+
+## 下一章
+
+第 79 章讲流处理与背压。它会解释为什么事件生产者和消费者速度不同，以及怎样避免慢客户端拖垮 Agent 服务。

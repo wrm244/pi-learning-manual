@@ -56,7 +56,7 @@ const phases = [
     label: "循环",
     title: "Agent 运行原理",
     description: "沿着消息、工具调用、上下文和 Session 建立闭环。",
-    range: "40—49",
+    range: "39—49",
     link: "/guide/43-agent-loop-trace"
   },
   {
@@ -64,7 +64,7 @@ const phases = [
     label: "源码",
     title: "Pi 与全栈实战",
     description: "读核心包，再写工具、扩展、MCP 与完整应用。",
-    range: "50—87",
+    range: "50—89",
     link: "/guide/52-coding-agent-startup"
   }
 ];
@@ -75,7 +75,7 @@ const routes = [
     label: "完整路线",
     title: "从第一行 JavaScript 读到 Agent 源码",
     description: "适合时间充足、想系统掌握语言、Node、Agent 和 Pi 的读者。",
-    sequence: ["03", "04", "05", "10", "20", "30", "40", "50"],
+    sequence: ["03", "04", "05", "06", "10", "20", "30", "35", "40", "50"],
     link: "/guide/00-roadmap"
   },
   {
@@ -83,7 +83,7 @@ const routes = [
     label: "先理解 Agent",
     title: "沿着一次请求，把循环与状态拆开",
     description: "先建立消息、工具调用、Session 和 Compaction 的心智模型。",
-    sequence: ["05", "40", "41", "43", "47", "48", "54"],
+    sequence: ["05", "39", "40", "41", "43", "47", "48", "54"],
     link: "/guide/40-llm-basics"
   },
   {
@@ -91,7 +91,7 @@ const routes = [
     label: "直接读源码",
     title: "从 CLI 入口追到工具与 RPC",
     description: "按调用链阅读真实包，不在目录树里随机漫游。",
-    sequence: ["05", "52", "54", "44", "57", "61"],
+    sequence: ["05", "52", "54", "44", "57", "61", "88", "89"],
     link: "/guide/86-source-reading-map"
   }
 ];
@@ -198,8 +198,8 @@ const method = [
             </a>
           </div>
           <ul class="facts" aria-label="手册规模">
-            <li><strong>80</strong><span>章</span></li>
-            <li><strong>245</strong><span>张图</span></li>
+            <li><strong>90</strong><span>章</span></li>
+            <li><strong>260</strong><span>张图</span></li>
             <li><strong>3</strong><span>条路线</span></li>
             <li><strong>0</strong><span>付费依赖</span></li>
           </ul>

@@ -14,6 +14,7 @@
 | 终端、命令与读代码 | [第 3 章](03-terminal-and-reading-code.md) |
 | 第一次写 JavaScript | [第 4 章](04-js-first-steps.md) |
 | 先看懂一次 Agent 请求 | [第 5 章](05-first-agent-request.md) |
+| JavaScript 异步思维 | [第 6 章](06-js-asynchronous-thinking.md) |
 
 ## JavaScript
 
@@ -54,11 +55,15 @@
 | 测试与真实边界 | [第 32 章](32-testing.md) |
 | Monorepo 构建顺序 | [第 33 章](33-monorepo-build.md) |
 | 安全、信任、沙箱 | [第 34 章](34-security-trust-sandbox.md) |
+| Node 模块解析与包边界 | [第 35 章](35-node-modules-internals.md) |
+| 边界校验与错误设计 | [第 36 章](36-validation-error-design.md) |
+| Node 日志与可观测性 | [第 37 章](37-node-logging-observability.md) |
 
 ## Agent 原理
 
 | 主题 | 章节 |
 |---|---|
+| Provider 接入与 SDK 边界 | [第 39 章](39-llm-provider-integration.md) |
 | LLM、Token、消息 | [第 40 章](40-llm-basics.md) |
 | Tool Calling | [第 41 章](41-tool-calling.md) |
 | 流式响应与事件 | [第 42 章](42-streaming-events.md) |
@@ -98,6 +103,7 @@
 | Env 远程执行环境 | [第 66 章](66-env.md) |
 | Schema 与运行时校验 | [第 67 章](67-schema.md) |
 | Telemetry 显式遥测 | [第 68 章](68-telemetry.md) |
+| 事件驱动服务设计 | [第 69 章](69-event-driven-services.md) |
 
 ## Node 全栈
 
@@ -111,6 +117,8 @@
 | React UI 与流式渲染 | [第 75 章](75-react-ui.md) |
 | 编写 MCP Server | [第 76 章](76-mcp-server.md) |
 | 部署、打包、运维 | [第 77 章](77-deploy-packaging.md) |
+| Run 生命周期与状态机 | [第 78 章](78-run-lifecycle.md) |
+| 流、背压与事件缓冲 | [第 79 章](79-streams-backpressure.md) |
 
 ## 实战与查漏补缺
 
@@ -124,6 +132,8 @@
 | 调试与故障排查 | [第 85 章](85-debugging.md) |
 | 源码阅读地图 | [第 86 章](86-source-reading-map.md) |
 | 分级练习册 | [第 87 章](87-exercises.md) |
+| JSONL CLI Agent 实战 | [第 88 章](88-cli-jsonl-agent.md) |
+| HTTP + SSE Agent Server 实战 | [第 89 章](89-http-agent-server.md) |
 
 ## 附录
 
@@ -138,7 +148,7 @@
 
 ### 我想先理解一次 Agent 请求
 
-[第 5 章](05-first-agent-request.md) -> [第 40 章](40-llm-basics.md) -> [第 43 章](43-agent-loop-trace.md) -> [第 47 章](47-session-tree.md) -> [第 54 章](54-agent-session.md)
+[第 5 章](05-first-agent-request.md) -> [第 39 章](39-llm-provider-integration.md) -> [第 40 章](40-llm-basics.md) -> [第 43 章](43-agent-loop-trace.md) -> [第 47 章](47-session-tree.md) -> [第 54 章](54-agent-session.md)
 
 ### 我想理解 Agent 为什么循环
 
@@ -162,7 +172,7 @@
 
 ### 我想做 Web 全栈
 
-[第 27 章](27-node-http-sse.md) -> [第 70 章](70-http-server.md) -> [第 72 章](72-sse-websocket.md) -> [第 73 章](73-persistence-sqlite-jsonl.md) -> [第 84 章](84-fullstack-agent.md)
+[第 27 章](27-node-http-sse.md) -> [第 69 章](69-event-driven-services.md) -> [第 70 章](70-http-server.md) -> [第 72 章](72-sse-websocket.md) -> [第 73 章](73-persistence-sqlite-jsonl.md) -> [第 78 章](78-run-lifecycle.md) -> [第 79 章](79-streams-backpressure.md) -> [第 84 章](84-fullstack-agent.md) -> [第 89 章](89-http-agent-server.md)
 
 ### 我的程序卡住了
 
@@ -170,7 +180,7 @@
 
 ### 我想读源码
 
-[第 86 章](86-source-reading-map.md) -> [第 50 章](50-pi-ai.md) -> [第 51 章](51-pi-agent-core.md) -> [第 54 章](54-agent-session.md)
+[第 86 章](86-source-reading-map.md) -> [第 50 章](50-pi-ai.md) -> [第 51 章](51-pi-agent-core.md) -> [第 54 章](54-agent-session.md) -> [第 88 章](88-cli-jsonl-agent.md) -> [第 89 章](89-http-agent-server.md)
 
 ## 返回
 

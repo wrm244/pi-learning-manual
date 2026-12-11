@@ -81,7 +81,8 @@ export default defineConfig({
             { text: "开发环境", link: guide("02-dev-environment") },
             { text: "终端与读代码", link: guide("03-terminal-and-reading-code") },
             { text: "第一次写 JavaScript", link: guide("04-js-first-steps") },
-            { text: "先看懂 Agent", link: guide("05-first-agent-request") }
+            { text: "先看懂 Agent", link: guide("05-first-agent-request") },
+            { text: "异步思维入门", link: guide("06-js-asynchronous-thinking") }
           ]
         },
         {
@@ -124,7 +125,10 @@ export default defineConfig({
             { text: "31 TypeScript 项目", link: guide("31-typescript-project") },
             { text: "32 测试", link: guide("32-testing") },
             { text: "33 Monorepo 构建", link: guide("33-monorepo-build") },
-            { text: "34 安全与沙箱", link: guide("34-security-trust-sandbox") }
+            { text: "34 安全与沙箱", link: guide("34-security-trust-sandbox") },
+            { text: "35 模块解析与包边界", link: guide("35-node-modules-internals") },
+            { text: "36 边界校验与错误", link: guide("36-validation-error-design") },
+            { text: "37 日志与可观测性", link: guide("37-node-logging-observability") }
           ]
         },
         {
@@ -140,7 +144,8 @@ export default defineConfig({
             { text: "46 Steering 与 settle", link: guide("46-steering-followup-settle") },
             { text: "47 Session 树", link: guide("47-session-tree") },
             { text: "48 Compaction", link: guide("48-compaction") },
-            { text: "49 重试与幂等", link: guide("49-retry-recovery") }
+            { text: "49 重试与幂等", link: guide("49-retry-recovery") },
+            { text: "39 Provider 接入", link: guide("39-llm-provider-integration") }
           ]
         },
         {
@@ -171,7 +176,8 @@ export default defineConfig({
             { text: "65 p2", link: guide("65-p2") },
             { text: "66 Env", link: guide("66-env") },
             { text: "67 Schema", link: guide("67-schema") },
-            { text: "68 Telemetry", link: guide("68-telemetry") }
+            { text: "68 Telemetry", link: guide("68-telemetry") },
+            { text: "69 事件驱动服务", link: guide("69-event-driven-services") }
           ]
         },
         {
@@ -185,7 +191,9 @@ export default defineConfig({
             { text: "74 Worker 与队列", link: guide("74-workers-queues") },
             { text: "75 React UI", link: guide("75-react-ui") },
             { text: "76 MCP Server", link: guide("76-mcp-server") },
-            { text: "77 部署与运维", link: guide("77-deploy-packaging") }
+            { text: "77 部署与运维", link: guide("77-deploy-packaging") },
+            { text: "78 Run 生命周期", link: guide("78-run-lifecycle") },
+            { text: "79 流与背压", link: guide("79-streams-backpressure") }
           ]
         },
         {
@@ -199,7 +207,9 @@ export default defineConfig({
             { text: "84 全栈 Agent", link: guide("84-fullstack-agent") },
             { text: "85 调试排查", link: guide("85-debugging") },
             { text: "86 源码阅读地图", link: guide("86-source-reading-map") },
-            { text: "87 分级练习", link: guide("87-exercises") }
+            { text: "87 分级练习", link: guide("87-exercises") },
+            { text: "88 JSONL CLI Agent", link: guide("88-cli-jsonl-agent") },
+            { text: "89 HTTP + SSE Agent", link: guide("89-http-agent-server") }
           ]
         },
         {
