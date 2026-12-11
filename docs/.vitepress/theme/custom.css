@@ -780,7 +780,7 @@ summary:focus-visible {
 
 .study--quiz .details {
   margin: 10px 0;
-  padding: 0;
+  padding: 0 18px 2px;
   border: 0;
   line-height: inherit;
   overflow: hidden;
@@ -800,8 +800,8 @@ summary:focus-visible {
 
 .study--quiz .details > summary {
   position: relative;
-  margin: 0;
-  padding: 11px 42px 11px 40px;
+  margin: 0 -18px;
+  padding: 11px 42px 11px 58px;
   color: var(--body);
   font-size: 0.9375rem;
   font-weight: 500;
@@ -818,7 +818,7 @@ summary:focus-visible {
   content: "答";
   position: absolute;
   top: 50%;
-  left: 13px;
+  left: 31px;
   display: grid;
   place-items: center;
   width: 18px;
@@ -853,9 +853,8 @@ summary:focus-visible {
   color: var(--pen);
 }
 
-.study--quiz .details > :not(summary) {
-  margin-right: 16px;
-  margin-left: 16px;
+.study--quiz .details > p {
+  line-height: 1.75;
 }
 
 .study--quiz .details > p:first-of-type {
