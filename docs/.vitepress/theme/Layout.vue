@@ -94,6 +94,42 @@ function setupGoalChecks(): void {
     });
   });
 }
+
+/* ---- 自测答案：默认收起，可选一次性展开 -------------------------------- */
+
+function setupQuizAnswers(): void {
+  document.querySelectorAll<HTMLElement>(".study--quiz").forEach((quiz) => {
+    const answers = Array.from(quiz.querySelectorAll<HTMLDetailsElement>("details"));
+    const heading = Array.from(quiz.querySelectorAll("h3")).find(
+      (element) => element.textContent?.trim() === "参考答案"
+    );
+
+    if (answers.length === 0 || !heading || quiz.querySelector(".quiz-toggle")) {
+      return;
+    }
+
+    const label = `展开全部 ${answers.length} 条答案`;
+    const toggle = document.createElement("button");
+
+    toggle.type = "button";
+    toggle.className = "quiz-toggle";
+    toggle.textContent = label;
+    toggle.setAttribute("aria-expanded", "false");
+
+    toggle.addEventListener("click", () => {
+      const expand = answers.some((answer) => !answer.open);
+
+      for (const answer of answers) {
+        answer.open = expand;
+      }
+
+      toggle.textContent = expand ? "收起全部答案" : label;
+      toggle.setAttribute("aria-expanded", String(expand));
+    });
+
+    heading.insertAdjacentElement("afterend", toggle);
+  });
+}
 let sidebarObserver: MutationObserver | null = null;
 
 function scrollActiveItemIntoView(): void {
@@ -144,6 +180,7 @@ watch(
       requestAnimationFrame(() => {
         updateProgress();
         setupGoalChecks();
+        setupQuizAnswers();
         rememberChapter();
       });
     });
@@ -157,6 +194,7 @@ onMounted(() => {
   revealActiveSidebarItem();
   updateProgress();
   setupGoalChecks();
+  setupQuizAnswers();
   rememberChapter();
   const sidebar = document.querySelector<HTMLElement>(".VPSidebar");
 

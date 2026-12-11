@@ -725,9 +725,157 @@ summary:focus-visible {
   padding-left: 1.7em;
 }
 
-.study--quiz li::marker {
+.study--quiz > ol > li::marker {
   color: var(--pen);
   font-weight: 600;
+}
+
+/* 参考答案：默认收起，展开后是一张答案卡 */
+.study--quiz > h3 {
+  margin: 28px 0 10px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.quiz-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid var(--pen-line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--pen);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.quiz-toggle::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.15s;
+}
+
+.quiz-toggle:hover {
+  background: var(--pen-soft);
+  border-color: var(--pen);
+}
+
+.quiz-toggle[aria-expanded="true"]::before {
+  transform: translateY(1px) rotate(-135deg);
+}
+
+.study--quiz .details {
+  margin: 10px 0;
+  padding: 0;
+  border: 0;
+  line-height: inherit;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 0.15s;
+}
+
+.study--quiz .details:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.study--quiz .details[open] {
+  box-shadow: inset 0 0 0 1px var(--pen-line);
+}
+
+.study--quiz .details > summary {
+  position: relative;
+  margin: 0;
+  padding: 11px 42px 11px 40px;
+  color: var(--body);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.6;
+  list-style: none;
+  cursor: pointer;
+}
+
+.study--quiz .details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.study--quiz .details > summary::before {
+  content: "答";
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--pen-soft);
+  color: var(--pen);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  transform: translateY(-50%);
+}
+
+.study--quiz .details > summary::after {
+  content: "+";
+  position: absolute;
+  top: 50%;
+  right: 15px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  transform: translateY(-50%);
+}
+
+.study--quiz .details[open] > summary {
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.study--quiz .details[open] > summary::after {
+  content: "−";
+  color: var(--pen);
+}
+
+.study--quiz .details > :not(summary) {
+  margin-right: 16px;
+  margin-left: 16px;
+}
+
+.study--quiz .details > p:first-of-type {
+  margin-top: 12px;
+}
+
+.study--quiz .details > :last-child {
+  margin-bottom: 14px;
+}
+
+.study--quiz .details .custom-block,
+.study--quiz .details .table-wrap {
+  margin-top: 10px;
+  margin-bottom: 10px;
+}
+
+@media print {
+  .quiz-toggle {
+    display: none;
+  }
 }
 
 /* 下一章：章节收尾的指引 */
