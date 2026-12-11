@@ -1,3 +1,8 @@
+---
+title: "第 55 章 System Prompt、Skill 与模板"
+description: "理解模型每次请求前看到的“静态说明”从哪里来：System Prompt 为什么按 section 组织；`customPrompt`、`appendSystemPrompt`、`forceSystemPrompt` 的区别；…"
+---
+
 # 第 55 章 System Prompt、Skill 与模板
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+title: "第 6 章 JavaScript 异步思维入门"
+description: "很多 Node.js 代码读起来像普通 JavaScript，但执行顺序完全不同。本章不追求讲完事件循环源码，只建立三个能用于后续所有章节的判断：同步代码先执行，异步回调稍后执行；`await` 暂停的是当前 `async` 函数，…"
+---
+
 # 第 6 章 JavaScript 异步思维入门
 
 ## 本章目标

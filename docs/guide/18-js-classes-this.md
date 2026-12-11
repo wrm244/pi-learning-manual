@@ -1,3 +1,8 @@
+---
+title: "第 18 章 类、this 与对象建模"
+description: "理解 `class` 字段、构造函数、方法、私有字段、继承、`this` 绑定和组合。Pi 的 `SessionManager`、`AgentSession`、`OutputAccumulator` 等对象都封装了状态和行为，…"
+---
+
 # 第 18 章 类、this 与对象建模
 
 ## 本章目标

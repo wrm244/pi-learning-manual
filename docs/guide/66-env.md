@@ -1,3 +1,8 @@
+---
+title: "第 66 章 Env 远程执行环境"
+description: "本章解释 `@earendil-works/pi-env` 如何让 Agent 在另一台机器上读写文件和运行命令。读完后你应当理解：为什么 Durable worker 本地运行，工具却可以在远端执行；…"
+---
+
 # 第 66 章 Env 远程执行环境
 
 ## 本章目标

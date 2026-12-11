@@ -1,3 +1,8 @@
+---
+title: "第 82 章 写一个 Pi Extension"
+description: "第 57 章解释了扩展系统有哪些能力，本章把重点放在“自己写一个能运行的扩展”：从最小 factory 开始，注册一个工具和一个命令；区分扩展 factory 与 Session 生命周期；在 `tool_call` 中阻止危险命令，…"
+---
+
 # 第 82 章 写一个 Pi Extension
 
 ## 本章目标

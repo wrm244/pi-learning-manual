@@ -1,3 +1,8 @@
+---
+title: "第 83 章 MCP Bridge 实战"
+description: "第 58 章解释了 MCP 的概念和 Pi 的暴露模式。本章聚焦一个更具体的问题：用 `McpClient` 连接 stdio 或 Streamable HTTP Server；…"
+---
+
 # 第 83 章 MCP Bridge 实战
 
 ## 本章目标

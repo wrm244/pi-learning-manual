@@ -1,3 +1,8 @@
+---
+title: "第 44 章 工具执行、并发与拦截"
+description: "深入 Agent 的工具执行阶段：默认并行模式实际并行哪一部分；单个工具如何强制整批顺序执行；`tool_execution_start`、`update`、`end` 的真实顺序；`beforeToolCall` 如何阻止调用；…"
+---
+
 # 第 44 章 工具执行、并发与拦截
 
 ## 本章目标

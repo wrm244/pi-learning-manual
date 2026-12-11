@@ -1,8 +1,96 @@
 import { defineConfig } from "vitepress";
+import type { HeadConfig } from "vitepress";
 import { studySections } from "./markdown/study-sections";
 
 const guide = (file: string) => `/guide/${file}`;
 
+const SITE_URL = "https://wrm244.github.io/pi-learning-manual";
+const SITE_NAME = "Pi Agent 学习手册";
+const DEFAULT_DESCRIPTION = "从 JavaScript 到 Agent 运行时的系统学习手册";
+const OG_IMAGE = `${SITE_URL}/og-cover.png`;
+
+// 章节所属分组用于生成面包屑结构化数据；编号并非严格连续，按区段归属。
+const CHAPTER_GROUPS: Array<[number, number, string]> = [
+  [0, 6, "开始"],
+  [10, 19, "JavaScript 基础"],
+  [20, 29, "Node.js 基础"],
+  [30, 37, "工程化"],
+  [39, 49, "Agent 原理"],
+  [50, 61, "Pi 核心源码"],
+  [62, 69, "高级运行时"],
+  [70, 79, "Node 全栈"],
+  [80, 89, "实战"],
+  [90, 99, "附录"]
+];
+
+function chapterGroup(relativePath: string): string | null {
+  const match = relativePath.match(/(?:^|\/)(\d+)-/);
+  if (!match) return null;
+  const no = Number(match[1]);
+  const group = CHAPTER_GROUPS.find(([from, to]) => no >= from && no <= to);
+  return group?.[2] ?? null;
+}
+
+function pageRoute(relativePath: string): string {
+  if (!relativePath || relativePath === "index.md") return "/";
+  const withoutExt = relativePath.replace(/\.md$/, "");
+  const trimmed = withoutExt.replace(/(^|\/)index$/, "$1");
+  return `/${trimmed}`;
+}
+
+function plainText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&ZeroWidthSpace;/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function clipDescription(text: string): string {
+  if (text.length <= 120) return text;
+  const part = text.slice(0, 120);
+  const cut = Math.max(part.lastIndexOf("。"), part.lastIndexOf("！"), part.lastIndexOf("？"), part.lastIndexOf("；"), part.lastIndexOf("，"));
+  return cut >= 40 ? `${part.slice(0, cut + 1)}…` : `${part.trimEnd()}…`;
+}
+
+function seoDescription(pageData: { frontmatter: Record<string, unknown>; relativePath: string }, content: string, fallback: string): string {
+  const frontmatter = pageData.frontmatter.description;
+  if (typeof frontmatter === "string" && frontmatter.trim()) return clipDescription(frontmatter.trim());
+
+  const goal = content.match(/<section class="study study--goal">[\s\S]*?<p>([\s\S]*?)<\/p>/);
+  const fromGoal = goal ? plainText(goal[1]) : "";
+  if (fromGoal) return clipDescription(fromGoal);
+
+  if (pageData.relativePath === "index.md") {
+    return "写给 JavaScript 基础薄弱、还没系统用过 Node.js 的读者。从语言与运行时补起，再沿一条真实请求链路理解消息、工具、Session 与 Context，最后回到 Pi 源码。";
+  }
+  return clipDescription(fallback || DEFAULT_DESCRIPTION);
+}
+
+function jsonLd(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+}
+function pageTitle(pageData: { frontmatter: Record<string, unknown>; relativePath: string }, content: string, fallback: string): string {
+  const frontmatter = pageData.frontmatter.title;
+  if (typeof frontmatter === "string" && frontmatter.trim()) return frontmatter.trim();
+  if (pageData.relativePath === "index.md") return SITE_NAME;
+
+  const h1 = content.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/);
+  const fromH1 = h1
+    ? plainText(h1[1].replace(/<\/span>(?=\s*<span)/g, "</span> ").replace(/\u200b/g, ""))
+    : "";
+  return fromH1 || fallback || SITE_NAME;
+}
+
+function escapeHtmlText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 export default defineConfig({
     lang: "zh-CN",
     title: "Pi Agent 学习手册",
@@ -37,8 +125,99 @@ export default defineConfig({
           property: "og:description",
           content: "从 JavaScript、Node.js 到 Agent 运行时与全栈实战"
         }
-      ]
+      ],
+      ["meta", { property: "og:site_name", content: SITE_NAME }],
+      ["meta", { property: "og:locale", content: "zh_CN" }],
+      ["meta", { property: "og:image", content: OG_IMAGE }],
+      ["meta", { property: "og:image:width", content: "1200" }],
+      ["meta", { property: "og:image:height", content: "630" }],
+      ["meta", { property: "og:image:alt", content: "Pi Agent 学习手册" }],
+      ["meta", { name: "twitter:card", content: "summary_large_image" }],
+      ["meta", { name: "twitter:title", content: SITE_NAME }],
+      ["meta", { name: "twitter:description", content: "从 JavaScript、Node.js 到 Agent 运行时与全栈实战" }],
+      ["meta", { name: "twitter:image", content: OG_IMAGE }],
+      ["meta", { name: "author", content: "Pi 学习手册" }],
+      ["meta", { name: "robots", content: "index,follow" }]
     ],
+    sitemap: {
+      hostname: `${SITE_URL}/`,
+      changefreq: "weekly",
+      priority: 0.6,
+      lastmodDateOnly: true
+    },
+    transformHead({ pageData, content, description, title }) {
+      const route = pageRoute(pageData.relativePath);
+      const url = route === "/" ? `${SITE_URL}/` : `${SITE_URL}${route}`;
+      const pageDescription = seoDescription(pageData, content, description);
+      const pageTitleText = pageTitle(pageData, content, title);
+      const ogTitle = pageTitleText === SITE_NAME
+        ? SITE_NAME
+        : `${pageTitleText.replace(/^第\s*\d+\s*章\s*/, "")} | ${SITE_NAME}`;
+      const ogType = pageData.relativePath === "index.md" ? "website" : "article";
+      const isChapter = pageData.relativePath !== "index.md" && /guide\//.test(pageData.relativePath);
+      const group = chapterGroup(pageData.relativePath);
+      const modified = pageData.lastUpdated
+        ? new Date(pageData.lastUpdated).toISOString()
+        : undefined;
+
+      const breadcrumb = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "首页", item: `${SITE_URL}/` },
+          ...(group && isChapter
+            ? [{ "@type": "ListItem", position: 2, name: group }]
+            : []),
+          ...(isChapter
+            ? [{ "@type": "ListItem", position: group ? 3 : 2, name: pageTitleText, item: url }]
+            : [])
+        ]
+      };
+
+      const structured = pageData.relativePath === "index.md"
+        ? {
+            "@context": "https://schema.org",
+            "@type": "WebSite",
+            name: SITE_NAME,
+            url: `${SITE_URL}/`,
+            description: pageDescription,
+            inLanguage: "zh-CN",
+            publisher: { "@type": "Organization", name: "Pi 学习手册" }
+          }
+        : {
+            "@context": "https://schema.org",
+            "@type": isChapter ? "TechArticle" : "WebPage",
+            headline: pageTitleText,
+            description: pageDescription,
+            url,
+            inLanguage: "zh-CN",
+            isPartOf: { "@type": "WebSite", name: SITE_NAME, url: `${SITE_URL}/` },
+            author: { "@type": "Organization", name: "Pi 学习手册" },
+            publisher: { "@type": "Organization", name: "Pi 学习手册" },
+            ...(modified ? { dateModified: modified } : {})
+          };
+
+      return [
+        ["link", { rel: "canonical", href: url }],
+        ["link", { rel: "alternate", hreflang: "zh-CN", href: url }],
+        ["meta", { name: "description", content: pageDescription }],
+        ["meta", { property: "og:type", content: ogType }],
+        ["meta", { property: "og:title", content: ogTitle }],
+        ["meta", { property: "og:description", content: pageDescription }],
+        ["meta", { property: "og:url", content: url }],
+        ["meta", { name: "twitter:title", content: ogTitle }],
+        ["meta", { name: "twitter:description", content: pageDescription }],
+        ["script", { type: "application/ld+json" }, jsonLd(structured)],
+        ...(isChapter
+          ? [["script", { type: "application/ld+json" }, jsonLd(breadcrumb)]] as HeadConfig[]
+          : [])
+      ];
+    },
+    transformHtml(html, _id, ctx) {
+      const name = pageTitle(ctx.pageData, ctx.content, ctx.title);
+      const fullTitle = name === SITE_NAME ? SITE_NAME : `${name} | ${SITE_NAME}`;
+      return html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtmlText(fullTitle)}</title>`);
+    },
     markdown: {
       lineNumbers: true,
       theme: { light: "github-light-default", dark: "github-dark-default" },

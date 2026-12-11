@@ -1,3 +1,8 @@
+---
+title: "第 46 章 Steering、Follow-up 与 settled"
+description: "理解 Agent 运行期间“用户又说话了”会发生什么：`steer` 和 `followUp` 的差别；为什么 streaming 时的 `prompt()` 必须指定行为；消息何时真正进入模型上下文；`agent_end`、…"
+---
+
 # 第 46 章 Steering、Follow-up 与 settled
 
 ## 本章目标

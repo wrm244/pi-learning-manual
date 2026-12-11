@@ -1,3 +1,8 @@
+---
+title: "第 40 章 LLM、Token 与消息"
+description: "建立调用大语言模型（Large Language Model，LLM）的正确心智模型。读完后，你应该能回答：为什么模型“不记得”上一轮对话？一条请求到底由哪些部分组成？Token 和上下文窗口是什么关系？`system`、`user`、…"
+---
+
 # 第 40 章 LLM、Token 与消息
 
 ## 本章目标

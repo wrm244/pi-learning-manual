@@ -1,3 +1,8 @@
+---
+title: "第 47 章 Session 树与分支"
+description: "理解 Pi 的 Session 不是“聊天记录数组”，而是一棵可追加、可分支的树：JSONL 文件和 header 的结构；`id` / `parentId` 如何形成树；`leafId` 如何决定当前分支；消息、模型切换、压缩、…"
+---
+
 # 第 47 章 Session 树与分支
 
 ## 本章目标

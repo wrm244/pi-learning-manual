@@ -1,3 +1,8 @@
+---
+title: "第 19 章 给 JavaScript 开发者的 TypeScript"
+description: "掌握阅读 Pi 所需的最小 TypeScript：类型标注、推断、接口、联合、泛型、收窄、`unknown`、结构化类型和类型擦除。重点不是背语法，而是看懂函数签名和类型关系。"
+---
+
 # 第 19 章 给 JavaScript 开发者的 TypeScript
 
 ## 本章目标

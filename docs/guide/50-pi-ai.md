@@ -1,3 +1,8 @@
+---
+title: "第 50 章 pi-ai：模型与 Provider"
+description: "理解 `packages/ai` 在 Pi 中的位置，并分清几个经常被混用的词：Provider、Model、API 分别是什么；`Context`、`Message`、`Tool` 为什么是跨 Provider 的公共数据结构；…"
+---
+
 # 第 50 章 pi-ai：模型与 Provider
 
 ## 本章目标

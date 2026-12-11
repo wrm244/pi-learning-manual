@@ -1,3 +1,8 @@
+---
+title: "第 35 章 Node 模块解析与包边界"
+description: "Node 项目中最难排查的问题之一，不是语法错误，而是“代码加载了另一份模块”。本章解释：`import` 和 `require` 分别怎样找文件；`package.json` 的 `type`、`main`、…"
+---
+
 # 第 35 章 Node 模块解析与包边界
 
 ## 本章目标

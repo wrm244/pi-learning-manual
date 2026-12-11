@@ -1,3 +1,8 @@
+---
+title: "第 76 章 编写 MCP Server"
+description: "第 58 章从 Pi 的角度解释了 MCP Client。本章换到另一边：一个 MCP Server 如何接收 JSON-RPC 消息、声明工具、执行调用并把结果返回给客户端说清 MCP Client、Server、…"
+---
+
 # 第 76 章 编写 MCP Server
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+title: "第 48 章 Compaction 上下文压缩"
+description: "理解 Compaction 解决什么问题，以及它不做什么：为什么会超过上下文窗口；什么时候触发自动或手动压缩；切点为什么不能落在 tool result 上；摘要如何替代旧消息；`overflow`、`threshold`、…"
+---
+
 # 第 48 章 Compaction 上下文压缩
 
 ## 本章目标

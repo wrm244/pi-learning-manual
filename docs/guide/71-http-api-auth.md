@@ -1,3 +1,8 @@
+---
+title: "第 71 章 JSON API、认证与安全"
+description: "HTTP API 一旦能被别人访问，就必须回答两个不同问题：你是谁：认证（authentication）；你能做什么：授权（authorization）。"
+---
+
 # 第 71 章 JSON API、认证与安全
 
 ## 本章目标

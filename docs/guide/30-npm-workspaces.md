@@ -1,3 +1,8 @@
+---
+title: "第 30 章 npm、package.json 与 workspaces"
+description: "读懂 Pi 根目录和每个包里的 `package.json`，理解 npm workspaces 如何把多个包放进同一个仓库，以及依赖、脚本、入口和版本之间的关系。"
+---
+
 # 第 30 章 npm、package.json 与 workspaces
 
 ## 本章目标

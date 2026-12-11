@@ -1,3 +1,8 @@
+---
+title: "第 88 章 实战：写一个 JSONL CLI Agent"
+description: "RPC 和 SSE 听起来复杂，本质都可以先落到 JSONL：stdin 输入命令，stdout 输出事件。本章从零写一个最小 CLI Agent：读取每行 JSON 命令；维护一个简单 run；生成确定性 fake 事件；…"
+---
+
 # 第 88 章 实战：写一个 JSONL CLI Agent
 
 ## 本章目标

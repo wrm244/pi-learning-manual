@@ -1,3 +1,8 @@
+---
+title: "第 31 章 TypeScript 项目与构建"
+description: "理解 Pi 如何用 TypeScript 写源码、用 `tsc` 检查类型、用构建配置生成 `dist/`，并搞清“类型检查”和“运行代码”不是同一件事。"
+---
+
 # 第 31 章 TypeScript 项目与构建
 
 ## 本章目标

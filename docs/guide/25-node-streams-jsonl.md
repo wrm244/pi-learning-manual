@@ -1,3 +1,8 @@
+---
+title: "第 25 章 Stream、readline 与 JSONL"
+description: "理解可读流、可写流、背压、行解析和 JSONL。Pi 的 RPC、JSON 输出和 Session 文件都以 JSONL 为基础，模型流式输出也以事件流形式传回。"
+---
+
 # 第 25 章 Stream、readline 与 JSONL
 
 ## 本章目标

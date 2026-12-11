@@ -1,3 +1,8 @@
+---
+title: "第 61 章 RPC、JSON 与 SDK"
+description: "同一个 Pi Agent 可以被不同宿主使用。本章比较四种接口：SDK：同进程 TypeScript API；RPC：子进程 JSONL 双向协议；JSON：子进程单向事件流；print：执行一次并输出最终文本；谁能控制 Agent，…"
+---
+
 # 第 61 章 RPC、JSON 与 SDK
 
 ## 本章目标

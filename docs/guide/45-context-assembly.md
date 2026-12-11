@@ -1,3 +1,8 @@
+---
+title: "第 45 章 上下文组装与 Token 预算"
+description: "理解一次模型请求前，Pi 如何把不同来源组合成有限大小的上下文：System Prompt 和工具声明；当前分支的历史消息；Session 投影、`context_edit` 和 Compaction 的结果；…"
+---
+
 # 第 45 章 上下文组装与 Token 预算
 
 ## 本章目标

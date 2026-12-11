@@ -1,3 +1,8 @@
+---
+title: "第 67 章 Schema 与运行时校验"
+description: "模型会输出参数，扩展会读取配置，MCP server 会返回工具定义。这些值跨越了 TypeScript 无法检查的运行时边界。`@earendil-works/pi-schema` 解决的是：…"
+---
+
 # 第 67 章 Schema 与运行时校验
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+title: "第 59 章 Codemode 代码模式"
+description: "普通 Tool Calling 中，模型每调用一个工具，就要把结果放回上下文，再请求模型决定下一步。工具多、结果大时，这会产生大量 token 往返。Codemode 换了一种方式：让模型写 JavaScript，在隔离沙箱中调用工具、…"
+---
+
 # 第 59 章 Codemode 代码模式
 
 ## 本章目标

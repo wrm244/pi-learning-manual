@@ -1,3 +1,8 @@
+---
+title: "第 37 章 Node 日志与可观测性"
+description: "`console.log` 能调试单机脚本，但不足以支撑 HTTP 服务、Worker、子进程和 Agent 请求。本章讲三件更实用的事：结构化日志：让日志可以被机器检索；关联 ID：把一次请求跨 HTTP、Agent、工具和子进程串起来；…"
+---
+
 # 第 37 章 Node 日志与可观测性
 
 ## 本章目标

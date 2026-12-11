@@ -1,3 +1,8 @@
+---
+title: "第 78 章 Run 生命周期与状态机"
+description: "Agent 服务最怕“看起来结束了，其实还在跑”。本章把一次 run 的生命周期拆成明确状态：queued、running、settled、failed、cancelled 分别代表什么；自动重试、Steering、…"
+---
+
 # 第 78 章 Run 生命周期与状态机
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+title: "第 75 章 React UI 与流式渲染"
+description: "本章不追求讲完 React，而是建立阅读和编写 Agent 前端所需的最小模型：组件是输入 props、维护 state、输出界面的函数；effect 负责与外部系统同步，例如 fetch、EventSource 和订阅；…"
+---
+
 # 第 75 章 React UI 与流式渲染
 
 ## 本章目标

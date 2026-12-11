@@ -1,3 +1,8 @@
+---
+title: "第 54 章 AgentSession 会话编排"
+description: "前面几章分别看了低层 Agent Loop、工具执行和 Session 存储。本章把三者接起来，理解 `AgentSession` 为什么存在：它拥有哪些状态，和 `Agent`、`SessionManager` 分别是什么关系；…"
+---
+
 # 第 54 章 AgentSession 会话编排
 
 ## 本章目标

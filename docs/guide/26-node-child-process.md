@@ -1,3 +1,8 @@
+---
+title: "第 26 章 child_process 子进程"
+description: "学会启动子进程、传递参数和环境、处理 stdout/stderr、退出码、信号、超时和取消。Pi 的 `bash` 工具和 RPC 客户端都依赖子进程边界。"
+---
+
 # 第 26 章 child_process 子进程
 
 ## 本章目标

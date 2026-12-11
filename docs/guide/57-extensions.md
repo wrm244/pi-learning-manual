@@ -1,3 +1,8 @@
+---
+title: "第 57 章 Extension 扩展系统"
+description: "Extension 是 Pi 最重要的可编程边界之一。本章理解：扩展如何加载，运行在哪个进程、拥有什么权限；`ExtensionAPI` 能注册和监听什么；`input`、`before_agent_start`、…"
+---
+
 # 第 57 章 Extension 扩展系统
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+title: "第 53 章 SessionManager 持久化"
+description: "理解 Pi 如何把一段 Agent 会话保存成可恢复、可分支的 JSONL 树：Session header 与 entry 的字段；active branch 和 `leafId` 的含义；追加式树结构为什么不删除旧历史；…"
+---
+
 # 第 53 章 SessionManager 持久化
 
 ## 本章目标

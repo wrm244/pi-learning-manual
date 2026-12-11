@@ -1,3 +1,8 @@
+---
+title: "第 60 章 TUI 终端界面"
+description: "Pi 的交互模式不是简单的 `console.log`，而是一套组件化终端界面。本章解释：`Component.render(width)` 如何产生终端行；组件树、焦点、Overlay 和输入事件如何工作；主屏与备用屏的区别；…"
+---
+
 # 第 60 章 TUI 终端界面
 
 ## 本章目标

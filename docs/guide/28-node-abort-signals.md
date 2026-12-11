@@ -1,3 +1,8 @@
+---
+title: "第 28 章 AbortSignal 与资源释放"
+description: "理解 `AbortController`、`AbortSignal`、超时、取消传播和清理顺序。Agent 运行可能持续很久，用户必须能够中止，服务也必须能在关闭时停止后台工作。"
+---
+
 # 第 28 章 AbortSignal 与资源释放
 
 ## 本章目标

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://wrm244.github.io/pi-learning-manual/sitemap.xml

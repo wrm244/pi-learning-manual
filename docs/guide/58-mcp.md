@@ -1,3 +1,8 @@
+---
+title: "第 58 章 MCP 客户端与工具暴露"
+description: "Model Context Protocol（MCP）让 Agent 通过统一协议访问外部工具和资源。本章解释 Pi 如何连接 MCP Server、如何把远端工具变成模型可调用的工具，以及为什么“连接成功”不等于“模型一定看得见工具”：…"
+---
+
 # 第 58 章 MCP 客户端与工具暴露
 
 ## 本章目标

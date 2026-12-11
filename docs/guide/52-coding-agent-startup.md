@@ -1,3 +1,8 @@
+---
+title: "第 52 章 coding-agent 启动流程"
+description: "沿着 `packages/coding-agent/src/main.ts` 理解 Pi CLI 的启动路径：参数和环境如何决定运行模式；认证、迁移、Session、trust 和资源加载的顺序；…"
+---
+
 # 第 52 章 coding-agent 启动流程
 
 ## 本章目标

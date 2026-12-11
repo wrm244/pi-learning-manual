@@ -1,3 +1,8 @@
+---
+title: "第 72 章 SSE 与 WebSocket"
+description: "Agent 工作不是一瞬间完成的：模型文本会逐段到达，工具会开始和结束，运行可能取消或重试。浏览器需要持续接收这些变化。本章比较两种长连接方式：Server-Sent Events（SSE）：服务器到客户端的单向事件流；WebSocket：…"
+---
+
 # 第 72 章 SSE 与 WebSocket
 
 ## 本章目标

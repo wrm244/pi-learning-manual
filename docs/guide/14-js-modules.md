@@ -1,3 +1,8 @@
+---
+title: "第 14 章 ES Modules 模块系统"
+description: "理解 ES Module 的导入导出、模块缓存、文件扩展名、顶层 `await`、循环依赖和包入口。Pi 是 `\"type\": \"module\"` 的 monorepo，读不懂模块关系就无法追踪调用链。"
+---
+
 # 第 14 章 ES Modules 模块系统
 
 ## 本章目标

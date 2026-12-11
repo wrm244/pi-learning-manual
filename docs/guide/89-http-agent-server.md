@@ -1,3 +1,8 @@
+---
+title: "第 89 章 实战：写一个 HTTP + SSE Agent Server"
+description: "第 88 章实现了 JSONL CLI。本章把同一套事件模型搬到 HTTP：`POST /api/runs` 创建 run；`GET /api/runs/:id/events` 用 SSE 订阅事件；`POST /api/runs/:…"
+---
+
 # 第 89 章 实战：写一个 HTTP + SSE Agent Server
 
 ## 本章目标

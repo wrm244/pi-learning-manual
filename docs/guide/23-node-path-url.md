@@ -1,3 +1,8 @@
+---
+title: "第 23 章 path、URL 与文件定位"
+description: "区分文件系统路径和 URL，掌握 `path.join`、`path.resolve`、`fileURLToPath`、`pathToFileURL`、`URL` 和跨平台路径比较。Pi 需要在源码目录、…"
+---
+
 # 第 23 章 path、URL 与文件定位
 
 ## 本章目标

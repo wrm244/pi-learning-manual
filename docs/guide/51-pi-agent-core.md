@@ -1,3 +1,8 @@
+---
+title: "第 51 章 pi-agent-core：Agent 运行时"
+description: "把“模型接口”提升为“有状态 Agent”：`Agent` 保存哪些状态；run、turn、message、tool execution 的边界；`prepareRequest`、`transformContext`、…"
+---
+
 # 第 51 章 pi-agent-core：Agent 运行时
 
 ## 本章目标

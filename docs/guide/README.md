@@ -1,3 +1,8 @@
+---
+title: "Pi 学习手册"
+description: "Pi 学习手册 —— Pi Agent 学习手册章节"
+---
+
 # Pi 学习手册
 
 这是一套面向 JavaScript 基础较弱、Node.js 经验不多的读者的中文学习手册。它不只解释 Pi 是什么，还会从 JavaScript 运行模型、Node.js 全栈基础讲起，逐步进入大语言模型（LLM）、Agent 循环、Pi 源码、扩展系统、MCP、持久化和 Web 全栈实战。

@@ -1,3 +1,8 @@
+---
+title: "第 27 章 HTTP、JSON API 与 SSE"
+description: "用 Node 内置 `http` 模块实现 JSON API、请求体读取、错误响应和 Server-Sent Events。理解请求/响应生命周期后，全栈章节会把它扩展成带认证和 Agent 流式输出的服务。"
+---
+
 # 第 27 章 HTTP、JSON API 与 SSE
 
 ## 本章目标
