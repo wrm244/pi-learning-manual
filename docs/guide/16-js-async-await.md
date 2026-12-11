@@ -1,0 +1,298 @@
+# 第 16 章 async/await 与并发顺序
+
+## 本章目标
+
+掌握 `async` 函数、`await` 的暂停与恢复、顺序和并发、错误处理、异步迭代。目标是能读懂 Pi 中大量出现的异步方法，并能判断一段代码到底在等待什么。
+
+## `async` 函数总是返回 Promise
+
+```js
+async function add(a, b) {
+  return a + b;
+}
+
+const result = add(1, 2);
+console.log(result); // Promise { 3 }
+```
+
+调用 `async` 函数不会立刻得到返回值，而是得到 Promise。即使函数体没有 `await`，规则也一样。
+
+```js
+const value = await add(1, 2);
+console.log(value); // 3
+```
+
+`async` 函数中抛出错误，等价于返回 rejected Promise：
+
+```js
+async function fail() {
+  throw new Error("失败");
+}
+
+fail().catch(console.error);
+```
+
+## `await` 做了什么
+
+`await promise` 会：
+
+1. 暂停当前 `async` 函数的执行。
+2. 把控制权交还调用者。
+3. 等 Promise 完成后恢复函数。
+4. 成功时返回完成值，失败时在 `await` 处抛出异常。
+
+```js
+async function run() {
+  console.log("1");
+  const value = await Promise.resolve("2");
+  console.log(value);
+  console.log("3");
+}
+
+run();
+console.log("outside");
+```
+
+输出：
+
+```text
+1
+outside
+2
+3
+```
+
+`await` 暂停的是当前函数，不会暂停整个进程。其他任务仍可运行。
+
+## 顺序等待
+
+```js
+const user = await loadUser();
+const sessions = await loadSessions(user.id);
+const messages = await loadMessages(sessions[0].id);
+```
+
+每一步依赖上一步，必须顺序执行。这种代码清楚表达了依赖关系。
+
+如果实际没有依赖，却仍然顺序等待，就会浪费时间：
+
+```js
+const readme = await readFile("README.md", "utf8");
+const pkg = await readFile("package.json", "utf8");
+```
+
+两个文件读取互不依赖，可以并发：
+
+```js
+const [readme, pkg] = await Promise.all([
+  readFile("README.md", "utf8"),
+  readFile("package.json", "utf8"),
+]);
+```
+
+注意：传入 `Promise.all` 的数组元素是已经启动的 Promise，不能写成：
+
+```js
+await Promise.all([
+  () => readFile("README.md", "utf8"),
+  () => readFile("package.json", "utf8"),
+]);
+```
+
+这个数组里是两个函数，不会执行。需要写成 `readFile(...)` 调用，或者使用 `Promise.all(files.map(load))`。
+
+## 在循环中等待
+
+顺序处理：
+
+```js
+for (const file of files) {
+  await process(file);
+}
+```
+
+并发处理：
+
+```js
+await Promise.all(files.map((file) => process(file)));
+```
+
+`forEach` 不会等待异步回调：
+
+```js
+files.forEach(async (file) => {
+  await process(file);
+});
+```
+
+这段代码会立刻继续，且无法把回调中的 rejection 交回外层。需要等待时使用 `for...of` 或 `Promise.all`。
+
+并发数量也要控制。`Promise.all` 会一次启动全部任务；文件很多或网络请求很多时，可能耗尽文件描述符或触发限流。实现一个简单的并发池：
+
+```js
+async function mapLimit(items, limit, task) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= items.length) return;
+      results[index] = await task(items[index], index);
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+  return results;
+}
+```
+
+## 错误传播
+
+```js
+async function loadConfig() {
+  const text = await readFile("config.json", "utf8");
+  return JSON.parse(text);
+}
+
+try {
+  const config = await loadConfig();
+  console.log(config);
+} catch (error) {
+  console.error("配置读取失败", error);
+}
+```
+
+`await` 会把 rejected Promise 转换成抛出的异常，所以可以用普通的 `try/catch`。
+
+不要在每个函数里都捕获并吞掉错误：
+
+```js
+async function load() {
+  try {
+    return await readFile("a.txt", "utf8");
+  } catch {
+    return "";
+  }
+}
+```
+
+如果调用方需要知道失败原因，吞掉错误会造成难以定位的问题。只在当前层确实能处理错误时捕获。否则让错误继续向上传递，并添加必要上下文：
+
+```js
+try {
+  await loadSession(path);
+} catch (error) {
+  throw new Error(`无法加载 Session: ${path}`, { cause: error });
+}
+```
+
+## 并发中的错误
+
+`Promise.all` 在第一个 rejection 时返回，但其他任务可能继续运行，甚至之后产生未处理的 rejection。
+
+```js
+try {
+  await Promise.all([taskA(), taskB(), taskC()]);
+} catch (error) {
+  console.error(error);
+}
+```
+
+如果必须等待所有任务并分别报告，使用 `Promise.allSettled`。如果失败时要停止其他任务，需要传递同一个 `AbortSignal`，不能只依赖 `Promise.all`。
+
+## `for await...of` 异步迭代
+
+异步生成器可以按需产生流式数据：
+
+```js
+async function* numbers() {
+  yield 1;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  yield 2;
+  yield 3;
+}
+
+for await (const value of numbers()) {
+  console.log(value);
+}
+```
+
+它适合：
+
+- 逐行读取大文件。
+- 消费流式模型事件。
+- 从队列中持续取任务。
+- 处理分页 API。
+
+普通数组仍然使用 `for...of`。异步迭代器用于“下一个值本身需要等待”的序列。
+
+## 顶层 `await`
+
+ESM 模块顶层可以写：
+
+```js
+const response = await fetch("http://localhost:3000/health");
+export const ok = response.ok;
+```
+
+这会让导入该模块的模块等待初始化完成。在应用入口可以使用，但库模块应优先提供显式初始化函数，避免模块图加载失控。
+
+## `async` 与事件回调
+
+事件系统通常不关心回调返回的 Promise：
+
+```js
+emitter.on("message", async (message) => {
+  await handle(message);
+});
+```
+
+如果 `handle` 抛错，事件发送方通常不知道。必须由监听器自己处理：
+
+```js
+emitter.on("message", (message) => {
+  void handle(message).catch((error) => {
+    console.error(error);
+  });
+});
+```
+
+Pi 的 Agent 事件消费者需要注意这一点。事件处理逻辑的异常不能假定会被 Agent Loop 自动捕获。
+
+## 实验：验证执行顺序
+
+```js
+console.log("start");
+
+async function inner() {
+  console.log("inner:before-await");
+  await Promise.resolve();
+  console.log("inner:after-await");
+}
+
+inner();
+
+console.log("end");
+```
+
+输出中 `end` 在 `inner:after-await` 之前。理解这一点，有助于读懂流式事件和工具执行之间的交错顺序。
+
+## 自测
+
+1. `async` 函数没有 `return` 时返回什么？
+2. `await` 会阻塞整个 Node 进程吗？
+3. 为什么 `forEach(async () => {})` 不能保证等待完成？
+4. `Promise.all` 中一个任务失败后，其他任务一定会停止吗？
+5. 什么情况下应该使用 `for await...of`？
+
+## 在 Pi 中继续观察
+
+在 `packages/coding-agent/src/core/agent-session.ts` 中搜索 `async` 和 `await`，选择 `prompt()` 或 `_startRun()`，画出“等待模型、等待工具、等待队列”的顺序。第 43 章会把这些异步步骤还原成完整 Agent Loop。
+
+下一章：[第 17 章 错误、类型与边界校验](17-js-errors-types.md)。

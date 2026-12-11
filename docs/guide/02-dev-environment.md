@@ -1,0 +1,252 @@
+# 第 2 章 开发环境与第一次运行
+
+## 本章目标
+
+把仓库安装好、构建好、运行起来，并建立一套不会误触发付费请求或破坏工作区的开发习惯。
+
+## 前置要求
+
+- Node.js `>=22.19.0`。仓库根 `package.json` 的 `engines` 字段有明确要求。
+- npm。仓库使用 npm workspaces；根目录有 `package-lock.json`。
+- Git。
+- 一个可用的终端。macOS 默认 zsh 即可。
+- 可选：Rust 工具链，仅在构建 `packages/env` 的 daemon 时需要。
+
+检查版本：
+
+```bash
+node -v
+npm -v
+git --version
+```
+
+如果 Node 版本过低，先升级。不要用“先跑跑看”的方式绕过引擎要求，后续代码可能使用较新的 API。
+
+## 获取代码
+
+如果你已经有工作区，直接进入目录：
+
+```bash
+cd /Users/river/Projects/person/opensource/pi
+```
+
+不要在没有确认的情况下执行 `git reset --hard`、`git clean -fd` 或 `git stash`。这个仓库可能同时有其他会话在修改文件。
+
+## 安装依赖
+
+仓库的开发规则要求用 `--ignore-scripts` 安装，避免依赖的生命周期脚本自动执行：
+
+```bash
+npm install --ignore-scripts
+```
+
+如果已有完整 `node_modules`，不必每次重装。依赖变化时再执行。
+
+为什么不用 `npm install` 直接跑脚本？因为第三方包的 `postinstall` 可以执行任意命令。学习阶段不需要自动执行这些脚本，显式安装更安全。
+
+## 构建
+
+根构建：
+
+```bash
+npm run build
+```
+
+它会按固定顺序构建多个包：
+
+```mermaid
+flowchart LR
+    Telemetry["telemetry"] --> Schema["schema"] --> Chord["chord"] --> TUI["tui"]
+    TUI --> Codemode["codemode"] --> MCP["mcp"] --> AI["ai"]
+    AI --> Durable["durable"] --> Env["env"] --> Agent["agent"] --> CodingAgent["coding-agent"]
+```
+
+只在需要 `dist/` 产物时构建，例如：
+
+- 测试会导入构建后的 workspace 包。
+- 运行某些示例或 RPC client。
+- 验证发布产物。
+
+类型检查和 lint 不要用构建代替。构建成功不代表类型检查通过，反过来也一样。
+
+## 类型检查
+
+```bash
+npm run check
+```
+
+这个命令会运行 Biome、依赖检查、导入检查、安装锁检查、TypeScript 检查和浏览器 smoke 检查。输出可能很长，要完整看完，不要只看最后一行。
+
+纯文档改动通常不需要运行 `npm run check`。本手册只修改 `docs/` 下的 Markdown，不涉及代码。
+
+## 测试
+
+仓库规则明确：
+
+- 不要运行 `npm test`，除非用户明确要求。
+- 不要直接运行完整 vitest 套件，因为它可能包含依赖环境变量的 e2e 测试。
+- 非 e2e 测试用根目录的 `./test.sh`。
+- 单个测试在包根目录运行，例如：
+
+```bash
+node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run test/specific.test.ts
+```
+
+- `packages/tui` 使用 `node:test`，例如：
+
+```bash
+node --test test/specific.test.ts
+```
+
+学习阶段先跑与当前章节相关的最小测试，不要一上来跑全仓库。
+
+## 第一次运行 CLI
+
+构建后可以运行本地 CLI。具体入口以包配置为准，常见方式：
+
+```bash
+node packages/coding-agent/dist/cli.js --help
+```
+
+或者使用仓库提供的脚本/链接。无论哪种方式，先看帮助：
+
+```bash
+pi --help
+```
+
+帮助信息是安装版本的权威接口。文档可能描述未来行为，`--help` 反映当前可执行文件。
+
+## 运行模式
+
+Pi 有四种主要接口：
+
+| 模式 | 命令 | 用途 |
+|---|---|---|
+| interactive | `pi` | 默认终端 UI |
+| print | `pi --print "..."` | 运行一次，输出最终文本 |
+| json | `pi --mode json "..."` | 输出 JSONL 事件流 |
+| rpc | `pi --mode rpc` | stdin/stdout JSONL 长期子进程 |
+
+当 stdin 或 stdout 不是 TTY，且没有指定 JSON/RPC 时，Pi 自动进入 print 模式。这个行为来自 `packages/coding-agent/src/main.ts` 的 `resolveAppMode()`：
+
+```ts
+if (parsed.mode === "rpc") return "rpc";
+if (parsed.mode === "json") return "json";
+if (parsed.print || !stdinIsTTY || !stdoutIsTTY) return "print";
+return "interactive";
+```
+
+这意味着把输出重定向到文件时，不要在交互模式上等待：
+
+```bash
+pi --print "Summarize this repository" > answer.txt
+```
+
+## 模型与凭证
+
+Pi 需要模型凭证才能进行真实对话。常见方式：
+
+```bash
+pi auth login <provider>
+pi auth check
+```
+
+也可以使用环境变量或兼容的本地服务。不要：
+
+- 把 API Key 写入仓库文件。
+- 把 Key 贴到 Issue、聊天记录或截图。
+- 在示例代码里硬编码凭证。
+- 用付费模型反复测试本可本地 mock 的逻辑。
+
+没有凭证时，仍然可以：
+
+- 阅读源码。
+- 运行单元测试。
+- 使用假 Provider 或构造事件。
+- 学习 Session、工具和扩展机制。
+
+## 项目信任
+
+Pi 会询问是否信任项目。信任决定：
+
+- 是否加载项目 `.pi/settings.json`。
+- 是否加载项目扩展和资源。
+
+信任不等于沙箱。项目扩展和内置工具都以 Pi 进程的操作系统权限运行。只在你理解来源时信任项目。
+
+## 常用开发命令
+
+```bash
+# 类型、lint、依赖和导入检查
+npm run check
+
+# 构建全部包
+npm run build
+
+# 非 e2e 测试
+./test.sh
+
+# 查看某个包的脚本
+cat packages/agent/package.json
+
+# 搜索符号
+rg -n "agentLoop|finishTurn" packages/agent packages/coding-agent
+
+# 查看当前改动
+git status --short
+git diff --stat
+```
+
+## 编辑器建议
+
+- 使用支持 TypeScript 的编辑器。
+- 打开“显示类型定义”和“转到定义”。
+- 把 `node_modules` 排除在全文搜索之外，但需要查外部 API 时可以单独打开。
+- 阅读 `.ts` 源码时优先看导出的类型和函数签名。
+- 调试时用真实调用栈，不要只靠 `console.log` 猜。
+
+## 常见安装问题
+
+### `node: command not found`
+
+Node 没安装或 PATH 没配置。先解决版本管理器或安装路径。
+
+### `Unsupported engine`
+
+Node 版本低于要求。升级到 `22.19.0` 或更高。
+
+### 构建时报找不到 workspace 包
+
+先按根构建顺序构建依赖包，或直接运行 `npm run build`。不要手动改 `node_modules`。
+
+### 测试意外访问网络
+
+检查是否运行了 e2e 或依赖真实 Provider 的测试。学习时使用指定测试文件，不要跑全量套件。
+
+### `EACCES` 权限错误
+
+不要用 `sudo npm install` 污染仓库。修复 npm 全局目录权限，或在用户目录安装。
+
+## 第一次源码阅读任务
+
+完成下面任务，不需要调用模型：
+
+1. 打开 `packages/agent/src/types.ts`，找到 `AgentEvent`。
+2. 数一数有哪些事件类型，写下 `agent_start`、`tool_execution_end`、`agent_end` 的字段。
+3. 打开 `packages/coding-agent/src/main.ts`，找到 `resolveAppMode()`。
+4. 用 `rg -n "agent_settled" packages/coding-agent/src` 找到它在哪里发出。
+5. 打开 `packages/coding-agent/docs/session-format.md`，对照一个真实 Session 文件的字段。
+
+如果这些任务能完成，你已经具备继续读源码的最低工具能力。
+
+## 自测
+
+1. 为什么安装依赖要加 `--ignore-scripts`？
+2. `npm run build` 和 `npm run check` 分别做什么？
+3. 为什么不能随便运行 `npm test`？
+4. stdin 不是 TTY 时，Pi 默认进入什么模式？
+5. 项目 trust 能保证扩展安全吗？
+
+## 下一章
+
+先读 [第 3 章 终端、命令与读代码的起步方法](03-terminal-and-reading-code.md)，把命令、工作目录、stdout/stderr、退出码和报错阅读方式练熟。之后进入 [第 10 章 JavaScript 运行模型](10-js-runtime.md)。

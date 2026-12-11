@@ -1,0 +1,424 @@
+# 第 48 章 Compaction 上下文压缩
+
+## 本章目标
+
+理解 Compaction 解决什么问题，以及它不做什么：
+
+- 为什么会超过上下文窗口。
+- 什么时候触发自动或手动压缩。
+- 切点为什么不能落在 tool result 上。
+- 摘要如何替代旧消息。
+- `overflow`、`threshold`、`manual` 三种原因的区别。
+- 失败、取消和 `context_edit` 的关系。
+
+## 问题
+
+Agent 的一次长任务可能有：
+
+- 很多轮用户对话。
+- 大量文件读取结果。
+- 多次失败和重试。
+- 工具输出和思考内容。
+
+上下文窗口固定，历史不断增长。达到上限后，Provider 可能返回 overflow 错误，或者输出被提前截断。
+
+最简单的“删掉最老消息”会丢关键目标、约束和未完成工作。Compaction 的做法是：
+
+```mermaid
+flowchart LR
+    Old["旧历史"] --> Summary["结构化摘要"]
+    Recent["最近一段原始消息"] --> Request["下一次模型请求"]
+    Summary --> Request
+```
+
+## 原始历史仍然存在
+
+这是全章最重要的句子：
+
+```text
+Compaction 不删除 Session 文件里的原始记录
+它只改变下一次模型请求看到什么
+```
+
+因此压缩后：
+
+- 原始 JSONL 仍可审计。
+- UI 仍可展示完整历史。
+- 计费统计仍保留。
+- 扩展仍可搜索被摘要的旧内容。
+- 模型请求使用较短的投影。
+
+## 三种触发原因
+
+Pi 的事件类型：
+
+```ts
+reason: "manual" | "threshold" | "overflow"
+```
+
+### `manual`
+
+用户运行 `/compact`，或 RPC/扩展主动请求。可以附带聚焦指令，例如：
+
+```text
+/compact 重点保留数据库迁移和安全约束
+```
+
+### `threshold`
+
+投影上下文的估算 Token 超过阈值：
+
+```text
+contextTokens > contextWindow - reserveTokens
+```
+
+默认 `reserveTokens = 16384`，可在全局或项目设置中调整。
+
+它只决定什么时候开始，不表示请求已经一定失败。阈值压缩通常发生在：
+
+- 工具完成并追加结果后、下一次 assistant 请求前。
+- 新用户 prompt 前。
+- 低层 run 结束后做最终检查。
+
+### `overflow`
+
+Provider 返回上下文溢出错误，或出现可恢复的提前 `stopReason: "length"`。这时最多尝试一次 compact-and-retry。
+
+区别：
+
+```mermaid
+flowchart TD
+    Trigger{"触发原因"} --> Threshold["threshold<br/>提前预防"]
+    Trigger --> Overflow["overflow<br/>请求失败或被截断"]
+    Threshold --> Keep["当前回复已完成<br/>不重试该回复"]
+    Overflow --> Retry["压缩成功后重新发起"]
+```
+
+不是所有 `length` 都自动压缩。若截断响应带工具调用，Pi 会保留这些调用的 synthetic failed tool results，走普通工具/队列调度。
+
+## 默认设置
+
+源码默认：
+
+```ts
+reserveTokens: 16384
+keepRecentTokens: 20000
+```
+
+含义：
+
+- `reserveTokens`：给输出和波动留出的保护带。
+- `keepRecentTokens`：压缩时尽量保留最近多少 Token 的原文。
+
+设置可以在：
+
+```text
+~/.pi/agent/settings.json
+<project-dir>/.pi/settings.json
+```
+
+调整。不要把它们理解为精确的模型限制，它们只是 Pi 的策略参数。
+
+## 找切点
+
+压缩从最新消息向前走，累计估算 Token，直到至少保留 `keepRecentTokens`。切点必须合法：
+
+```text
+可以切在 user
+可以切在 assistant
+可以切在 bash execution
+可以切在 custom_message / branch_summary
+不能切在 toolResult
+```
+
+为什么不能切在 toolResult？因为结果要跟发起它的工具调用成组。只保留结果会失去调用上下文，只保留调用会导致模型追问一个已有答案的工具。
+
+在 assistant 消息上切时，如果它有工具调用，其后续 toolResult 应随保留区一起留下。实现会向前/向后调整边界，保证结构完整。
+
+## 一个切点例子
+
+```mermaid
+flowchart LR
+    E1["1 user"] --> E2["2 assistant"]
+    E2 --> E3["3 toolResult"]
+    E3 --> E4["4 user"]
+    E4 --> E5["5 assistant"]
+    E5 --> E6["6 toolResult"]
+    E1 -.-> Summarize["摘要 1, 2, 3"]
+    E2 -.-> Summarize
+    E3 -.-> Summarize
+    E4 -.-> Keep["firstKeptEntryId = entry 4<br/>保留 4, 5, 6"]
+```
+
+摘要 entry 追加在文件末尾，但它逻辑上代表旧范围。`firstKeptEntryId` 指向开始保留的第一条 entry。
+
+构建上下文：
+
+```mermaid
+flowchart TD
+    System["system"] --> Summary["compaction summary"]
+    Summary --> Kept["entry 4, 5, 6 ..."]
+```
+
+## 连续压缩
+
+第二次压缩不能只看“上一次 compaction 之后新增的内容”。上一次保留的原文也可能需要再次被压缩。
+
+Pi 的规则大致是：
+
+```mermaid
+flowchart TD
+    Previous["上一次 compaction"] --> Kept["firstKeptEntryId"]
+    Kept --> Collect["收集保留原文与新增内容"]
+    Collect --> Next["生成下一次 compaction"]
+    Wrong["不能从 compaction entry 之后直接开始"] -.-> Collect
+```
+
+这样先前保留下来的消息会被纳入下一次摘要，不会在第二次压缩时无故跳过。
+
+如果该 kept entry 在当前路径找不到，回退到上一个 compaction 后的下一条可用 entry。
+
+retain-none 压缩会把自身 ID 写入 `firstKeptEntryId`，表示没有旧原文保留；下一次压缩从它之后开始。
+
+## 摘要包含什么
+
+默认结构：
+
+```markdown
+## Goal
+用户目标
+
+## Constraints & Preferences
+- 约束与偏好
+
+## Progress
+### Done
+- [x] 已完成
+
+### In Progress
+- [ ] 进行中
+
+### Blocked
+- 阻塞
+
+## Key Decisions
+- 决策和理由
+
+## Next Steps
+1. 下一步
+
+## Critical Context
+- 继续工作所需信息
+
+<read-files>
+...
+</read-files>
+
+<modified-files>
+...
+</modified-files>
+```
+
+这套格式不是让摘要“看起来整齐”，而是保证模型能继续执行：目标、约束、进度、决定、下一步和关键上下文都不能少。
+
+摘要由 LLM 生成，因此会消耗模型调用和 Token，并记录 `usage`。
+
+## `CompactionEntry`
+
+```ts
+interface CompactionEntry {
+  type: "compaction";
+  id: string;
+  parentId: string | null;
+  timestamp: string;
+  summary: string;
+  firstKeptEntryId: string;
+  tokensBefore: number;
+  usage?: Usage;
+  fromHook?: boolean;
+  details?: unknown;
+}
+```
+
+- `tokensBefore` 是压缩前实际/估算上下文大小。
+- `firstKeptEntryId` 决定哪些原文继续保留。
+- `usage` 让会话成本包含摘要调用。
+- `details` 供默认实现或扩展保存结构化数据。
+- `fromHook` 表示摘要来自扩展，扩展自己负责 `details` 格式。
+
+## 拆分超长 user span
+
+通常切点落在用户消息边界：一个 user 消息及它引发的 assistant/toolResult 过程是一段完整工作。
+
+但如果单个 user span 本身就超过 `keepRecentTokens`，切点可能落在该 span 中间的 assistant 消息：
+
+```text
+user A
+assistant
+toolResult
+assistant     ← 切点
+toolResult
+assistant
+```
+
+这不是简单把前半段丢掉。Pi 会生成两份摘要再合并：
+
+1. 更早历史的摘要（如果有）。
+2. 当前 user span 前缀的摘要。
+
+这样用户最初目标仍然保留，最近后半段仍可原文看到。
+
+## 摘要序列化
+
+发送给摘要模型的不是原始二进制或完整工具数据，而是序列化后的对话。默认会限制工具结果长度（文档说明单条可截断到约 2000 字符），避免摘要请求再次溢出。
+
+这与“原始 Session 不删”不矛盾：摘要输入可以截断，原始记录仍然完整。
+
+## 扩展拦截
+
+`session_before_compact` 事件可以让扩展：
+
+- 取消本次压缩。
+- 提供自己的压缩结果。
+
+如果扩展提供摘要，要自己保证结构能支持后续工作，并正确设置 `firstKeptEntryId`、usage 和 details。
+
+不要在没有明确策略时取消自动压缩。取消 overflow 恢复可能导致下一次请求继续失败。
+
+## Overflow 恢复顺序
+
+关键顺序：
+
+```mermaid
+sequenceDiagram
+    participant L as Agent Loop
+    participant S as Session
+    participant E as Extension
+    participant C as Compaction
+    L->>S: 保存失败的 assistant 消息
+    L->>L: turn_end
+    L->>L: agent_end
+    L->>S: 追加 context_edit，省略失败尝试
+    L->>E: session_before_compact
+    E-->>C: 允许或提供结果
+    C->>S: 成功后追加 compaction
+    C->>L: 作为新的 run 重试
+```
+
+为什么保留失败 assistant 再省略投影？
+
+- 原始历史可审计。
+- `turn_end` 和 `agent_end` 观察者看到真实发生的事。
+- 下一次模型请求不被失败尝试污染。
+
+如果恢复压缩失败或被取消：
+
+```mermaid
+flowchart TD
+    Fail["恢复压缩失败或被取消"] --> Omission["保留 context_edit 的 omission"]
+    Omission --> NoCompact["不追加 compaction"]
+    NoCompact --> NoRetry["不自动内部重试"]
+    NoRetry --> User["由 steering / follow-up / 用户操作决定后续"]
+```
+
+之后是否继续由普通 steering、follow-up 和用户操作决定。
+
+## 失败与取消
+
+可能失败的地方：
+
+- 摘要模型请求失败。
+- 摘要输出格式不完整。
+- 预算不足。
+- 扩展取消。
+- 用户 abort。
+
+UI 应该明确显示：
+
+```text
+正在压缩
+压缩成功 / 失败 / 取消
+当前上下文是否已修复
+```
+
+不要静默把压缩失败当作“模型没有回答”。
+
+## 压缩的边界
+
+Compaction 不适合：
+
+- 代替业务数据库。
+- 代替精确搜索。
+- 修复有 bug 的工具。
+- 保证所有旧细节永不丢失。
+
+摘要是有损的。需要精确信息时，应让工具重新读取源文件或查询数据库，而不是依赖模型“记得摘要里写过”。
+
+## 一个本地摘要器
+
+不调用 LLM，也可以练习“摘要 + 保留窗口”的结构：
+
+```js
+function compact(messages, keep = 3) {
+  if (messages.length <= keep) return { summary: "", kept: messages };
+
+  const cut = messages.length - keep;
+  const old = messages.slice(0, cut);
+  const kept = messages.slice(cut);
+  const summary = old.map((message) => {
+    const content = typeof message.content === "string"
+      ? message.content
+      : JSON.stringify(message.content);
+    return `${message.role}: ${content.slice(0, 80)}`;
+  }).join("\n");
+
+  return { summary, kept };
+}
+
+const messages = [
+  { role: "user", content: "目标：修复登录" },
+  { role: "assistant", content: "先读 auth.ts" },
+  { role: "toolResult", content: "文件内容……" },
+  { role: "assistant", content: "发现问题在 token 校验" },
+  { role: "user", content: "继续修" }
+];
+
+console.log(compact(messages));
+```
+
+真实实现不会只截前 80 字符，也不会把 toolResult 与调用拆开。这个练习只帮助你理解“摘要旧段 + 原文保留最近段”。
+
+## 源码定位
+
+```text
+packages/coding-agent/src/core/compaction/compaction.ts
+  DEFAULT_COMPACTION_SETTINGS
+  shouldCompact
+  findCutPoint
+  prepareCompaction
+  compact
+  generateSummary
+packages/coding-agent/src/core/compaction/branch-summarization.ts
+packages/coding-agent/src/core/compaction/utils.ts
+packages/coding-agent/src/core/session-manager.ts
+  CompactionEntry
+packages/coding-agent/docs/compaction.md
+```
+
+```bash
+rg -n "DEFAULT_COMPACTION_SETTINGS|keepRecentTokens|findCutPoint|firstKeptEntryId" packages/coding-agent/src/core/compaction
+```
+
+## 自测
+
+1. Compaction 会不会删除原始 Session entry？
+2. `threshold` 和 `overflow` 压缩的关键区别是什么？
+3. 为什么不能把切点放在 toolResult？
+4. 连续压缩为什么从上一次 kept boundary 开始？
+5. `reserveTokens` 和 `keepRecentTokens` 各控制什么？
+6. overflow 恢复失败后，`context_edit` omission 会怎样？
+7. 为什么摘要不能代替精确文件读取？
+
+## 下一章
+
+[第 49 章 重试、恢复与幂等](49-retry-recovery.md) 会解释哪些错误可以重试、重试时如何避免重复副作用，以及“恢复”与“重新开始”的边界。

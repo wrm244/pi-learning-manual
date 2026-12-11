@@ -1,0 +1,206 @@
+# 第 24 章 Buffer、编码与二进制
+
+## 本章目标
+
+理解 `Buffer`、UTF-8 编码、字节和字符串的区别，学会安全处理分块数据。Agent 需要读取图片、子进程输出、HTTP 响应和 Session 文件，这些底层都可能以字节形式出现。
+
+## 字符串与字节
+
+JavaScript 字符串由文本单元组成；文件、网络和进程管道传输的是字节。
+
+```js
+const text = "你好";
+const bytes = Buffer.from(text, "utf8");
+
+console.log(bytes);
+console.log(bytes.length);       // 6，UTF-8 中每个汉字通常 3 字节
+console.log(bytes.toString("utf8")); // 你好
+```
+
+```mermaid
+flowchart LR
+    Text["JavaScript 字符串"] --> Encode["Buffer.from(text, 'utf8')"]
+    Encode --> Bytes["UTF-8 字节<br/>E4 BD A0 E5 A5 BD"]
+    Bytes --> Decode["bytes.toString('utf8')"]
+    Decode --> Text2["JavaScript 字符串"]
+```
+
+`"你好".length` 是 2，而 UTF-8 字节长度是 6。显示字符数、字节数和 token 数不是同一个概念。
+
+## 创建 Buffer
+
+```js
+const fromText = Buffer.from("hello", "utf8");
+const fromArray = Buffer.from([104, 101, 108, 108, 111]);
+const empty = Buffer.alloc(8);
+const unsafe = Buffer.allocUnsafe(8);
+```
+
+- `Buffer.from` 从已有数据创建。
+- `Buffer.alloc` 创建并清零。
+- `Buffer.allocUnsafe` 只分配内存，不保证初始内容为零。
+
+`allocUnsafe` 更快，但使用前必须完全覆盖。不要把它当成已初始化数据。
+
+## 常用编码
+
+```js
+const text = "hello";
+
+console.log(Buffer.from(text, "utf8").toString("hex"));
+console.log(Buffer.from(text, "utf8").toString("base64"));
+console.log(Buffer.from("68656c6c6f", "hex").toString("utf8"));
+```
+
+常见编码：
+
+- `utf8`：文本、JSON、Markdown。
+- `base64`：二进制嵌入文本协议。
+- `hex`：调试字节。
+- `ascii`、`latin1`：特定协议或旧格式。
+
+不是所有内存都能无损转成 `utf8`。图片、压缩包和随机二进制应使用 `base64` 或直接传字节。
+
+## `subarray` 与拷贝
+
+```js
+const source = Buffer.from("abcdef");
+const part = source.subarray(1, 4);
+console.log(part.toString()); // bcd
+
+part[0] = "B".charCodeAt(0);
+console.log(source.toString()); // aBcdef
+```
+
+`subarray` 共享底层内存，修改视图会影响原 Buffer。需要独立副本时用 `Buffer.from(part)`。
+
+## `StringDecoder` 处理分块 UTF-8
+
+一个 UTF-8 汉字可能跨两个数据块。直接对每块调用 `toString("utf8")` 可能产生替换字符。
+
+先构造一个完整字符串，再故意从第一个汉字的中间切开：
+
+```js
+const full = Buffer.from("你好", "utf8");
+const chunk1 = full.subarray(0, 1);
+const chunk2 = full.subarray(1);
+
+console.log(JSON.stringify(chunk1.toString("utf8")));
+console.log(JSON.stringify(chunk2.toString("utf8")));
+```
+
+输出类似：
+
+```text
+"�"
+"��好"
+```
+
+第一块只有 `你` 的一个字节，第二块从 `你` 的中间开始。分别解码时，两个块都无法独立组成合法字符。`StringDecoder` 会保留不完整的字节，等下一块到达后再一起解码：
+
+```js
+import { StringDecoder } from "node:string_decoder";
+
+const decoder = new StringDecoder("utf8");
+const pieces = [];
+
+pieces.push(decoder.write(chunk1));
+pieces.push(decoder.write(chunk2));
+pieces.push(decoder.end());
+
+const text = pieces.join("");
+console.log(text); // 你好
+```
+
+`chunk1`、`chunk2` 来自上面的完整例子。单独运行第二段时，需要保留这两个变量。`StringDecoder` 会把不完整的多字节序列留到下一次，而不是立刻替换成 `�`。
+
+Pi 的 `loadEntriesFromFile()` 使用 `openSync` 读取大块字节，再用 `StringDecoder` 和换行符拆分 JSONL。这样既避免一次性读完整文件，也不会在 Buffer 边界破坏 UTF-8 字符。
+
+## Node Stream 中的编码
+
+设置编码后，`data` 事件得到字符串：
+
+```js
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  console.log(typeof chunk); // string
+});
+```
+
+不设置时通常得到 Buffer。两种模式不要混用；一旦调用了 `setEncoding`，之后的 chunk 都按该编码处理。
+
+## 二进制与 JSON
+
+JSON 不能直接表示任意字节：
+
+```js
+const data = Buffer.from([0, 255, 1, 2]);
+const json = JSON.stringify(data);
+console.log(json); // {"type":"Buffer","data":[...]}
+```
+
+这依赖 Node 的 `Buffer.toJSON()` 表示，不是通用协议。跨语言传输时显式使用 base64：
+
+```js
+const encoded = data.toString("base64");
+const decoded = Buffer.from(encoded, "base64");
+```
+
+Pi 的图片内容在消息中通常使用明确的 base64 字段和 MIME 类型，而不是直接把 Buffer 塞进 JSON。
+
+## 大 Buffer 与内存
+
+```js
+const buffer = Buffer.alloc(100 * 1024 * 1024);
+```
+
+这会分配约 100 MB 内存。大文件不要一次性读入，优先使用流式处理。工具输出也应有截断和大小限制，避免把巨大结果送进模型上下文。
+
+## `Buffer.byteLength`
+
+```js
+const text = "你好";
+console.log(text.length);                 // 2
+console.log(Buffer.byteLength(text, "utf8")); // 6
+```
+
+HTTP `Content-Length`、流控和文件大小通常按字节计算。
+
+## 实验：观察截断风险
+
+```js
+const bytes = Buffer.from("你好", "utf8");
+
+for (let index = 0; index < bytes.length; index += 1) {
+  console.log(index, bytes.subarray(0, index + 1).toString("utf8"));
+}
+```
+
+观察在某些位置会出现替换字符，因为多字节字符被截断了。这就是流式文本处理需要 `StringDecoder` 或 `TextDecoder` 的原因。
+
+浏览器和现代 Node 也可以使用：
+
+```js
+const decoder = new TextDecoder("utf-8");
+const text = decoder.decode(bytes, { stream: true });
+```
+
+选择一种方式并在整个数据流中保持一致。
+
+## 自测
+
+1. 字符串长度与 UTF-8 字节长度一定相同吗？
+2. `Buffer.allocUnsafe` 与 `Buffer.alloc` 的区别是什么？
+3. `subarray` 创建的 Buffer 会共享内存吗？
+4. 为什么按任意字节块直接 `toString("utf8")` 可能出错？
+5. 任意二进制数据如何安全放进 JSON？
+
+## 在 Pi 中继续观察
+
+阅读：
+
+- `packages/coding-agent/src/core/session-manager.ts` 的 `loadEntriesFromFile()`。
+- `packages/coding-agent/src/core/tools/read.ts` 对图片和大文件内容的处理。
+- `packages/ai/src/types.ts` 中 `ImageContent` 的字段。
+
+下一章：[第 25 章 Stream、readline 与 JSONL](25-node-streams-jsonl.md)。

@@ -1,0 +1,384 @@
+# 第 49 章 重试、恢复与幂等
+
+## 本章目标
+
+分清 Agent 系统里的几种失败和恢复方式：
+
+- 哪些 Provider 错误可以自动重试。
+- 为什么上下文溢出不走普通重试。
+- 指数退避和取消如何配合。
+- 工具副作用为什么需要幂等。
+- 进程重启、Session 恢复和 Durable 执行的区别。
+
+本章不承诺网络请求“一定成功”。它解释如何让失败可观察、可停止、可恢复。
+
+## 失败分类
+
+先分类，再决定动作：
+
+| 失败 | 例子 | 常见处理 |
+|---|---|---|
+| 瞬时网络错误 | 连接重置、超时 | 有限重试 |
+| Provider 过载 | 429、503、overloaded | 退避后重试 |
+| 认证错误 | 401、无 API Key | 立即失败，要求用户处理 |
+| 配额/账单耗尽 | quota exceeded | 不重试，提示账户问题 |
+| 上下文溢出 | context window exceeded | Compaction 后重试 |
+| 参数/模型不存在 | 400、未知模型 | 修正配置，不重试 |
+| 用户取消 | abort | 停止并清理 |
+| 工具业务错误 | 文件不存在 | 作为工具结果回给模型 |
+
+把所有 `error` 都重试会导致付费浪费、重复副作用和更长故障时间。
+
+## Pi 的 Agent 级重试默认值
+
+`SETTINGS_DEFAULTS.retry`：
+
+```ts
+{
+  enabled: true,
+  maxRetries: 3,
+  baseDelayMs: 2000,
+  maxAgentDelayMs: 60000,
+  provider: {
+    maxRetryDelayMs: 60000
+  }
+}
+```
+
+- `maxRetries` 不包含第一次调用。最多 3 次重试，意味着最多 4 次尝试。
+- 延迟公式：`baseDelayMs * 2^(attempt - 1)`。
+- 单次延迟受 `maxAgentDelayMs` 限制。
+- 默认尝试间隔：2 秒、4 秒、8 秒。
+- 源码当前使用上限截断，不额外声称随机 jitter。
+
+Provider SDK 自身可能还有重试设置，二者不要重复叠加到不可控。Pi 的设置中 `provider.maxRetryDelayMs` 控制 Provider 要求的过长等待。
+
+## 为什么用指数退避
+
+服务过载时，所有客户端在 1 秒后同时重试会继续压垮服务。指数退避让每次等待增长：
+
+```mermaid
+flowchart TD
+    Fail1["尝试 1 失败"] --> Wait1["等待 2s"]
+    Wait1 --> Fail2["尝试 2 失败"]
+    Fail2 --> Wait2["等待 4s"]
+    Wait2 --> Fail3["尝试 3 失败"]
+    Fail3 --> Wait3["等待 8s"]
+    Wait3 --> Fail4["尝试 4 失败"]
+    Fail4 --> GiveUp["放弃"]
+```
+
+生产中还会加入随机抖动（jitter），避免同一批客户端同步。当前 `retryDelayMs()` 只做指数和上限；不要在解释 Pi 时虚构它包含 jitter。
+
+## 重试必须可取消
+
+退避等待本身也要响应 `AbortSignal`。否则用户按取消后还要等 8 秒。
+
+伪代码：
+
+```js
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Aborted"));
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    function onAbort() {
+      clearTimeout(timer);
+      reject(new Error("Aborted"));
+    }
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+```
+
+注意清理事件监听器和定时器。只清定时器不移除监听器会让长期 signal 泄漏回调。
+
+## 重试时保留失败尝试
+
+Pi 不会假装失败没发生。它会：
+
+```mermaid
+flowchart TD
+    Keep["保留失败的 assistant 消息"] --> Edit["context_edit 从下一次投影中省略"]
+    Edit --> Retry["再发起重试"]
+    Keep -.-> Audit["UI / 审计仍可见"]
+    Edit -.-> Billing["计费与原始历史一致"]
+```
+
+这样可以：
+
+- UI 和审计看到真实尝试。
+- 模型不被失败回复干扰。
+- 计费和事件与原始历史一致。
+
+这再次体现了 Session 与模型上下文的分离。
+
+## 上下文溢出不是普通重试
+
+如果请求超过上下文窗口，原样重试会再次失败。正确动作是：
+
+```mermaid
+flowchart TD
+    Overflow["识别 overflow"] --> Compact["Compaction 缩短投影"]
+    Compact --> Success{"压缩成功?"}
+    Success -->|是| Retry["再次请求"]
+    Success -->|否| Stop["不原样重试"]
+```
+
+Pi 在普通重试分类中明确排除 context overflow。否则会浪费多次调用，最后仍失败。
+
+可恢复的提前 `length` 也可能触发 overflow compaction，但最多一次内部恢复尝试，且有特定工具调用处理规则。
+
+## 重试事件
+
+Pi 发出：
+
+```text
+auto_retry_start
+auto_retry_end
+summarization_retry_scheduled
+summarization_retry_attempt_start
+summarization_retry_finished
+```
+
+`auto_retry_start` 包含尝试数、最大尝试数、延迟和错误信息。界面应显示“正在重试（1/3），2 秒后”，而不是继续转圈不语。
+
+`auto_retry_end` 包含成功与否和最终错误。它帮助 UI 清除重试状态。
+
+摘要调用也有自己的重试事件，因为 Compaction 可能在压缩时遇到瞬时网络错误。
+
+## 重试与队列
+
+重试期间仍可能有用户输入和取消。要确定：
+
+```text
+steering 是否在重试前注入？
+follow-up 是否等重试完成？
+abort 是否清空重试状态？
+```
+
+Pi 在 post-run 处理中先决定重试，再处理压缩；队列在低层 continue 时按正常规则注入。abort 会结束等待并发出取消后的 `auto_retry_end`。
+
+不要自己另写一套无上限重试循环包住 `session.prompt()`，否则会和内部重试叠加。
+
+## 工具副作用与幂等
+
+重试模型请求通常安全，因为它只是生成内容。重试工具执行可能危险：
+
+```mermaid
+sequenceDiagram
+    participant H as 宿主
+    participant S as 外部系统
+    H->>S: 第一次转账
+    S-->>H: 成功，但响应丢失
+    H->>H: 误判为失败
+    H->>S: 重试转账
+    S-->>H: 重复执行
+```
+
+即使这里不是金融场景，也可能是：
+
+- 重复创建 issue。
+- 重复发邮件。
+- 重复写日志。
+- 重复运行数据库迁移。
+- 重复启动进程。
+
+幂等（idempotent）意味着同一个请求执行多次，效果与执行一次相同。
+
+## 幂等的常见做法
+
+### 唯一请求 ID
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    C->>S: requestId + 请求
+    S->>S: 记录 requestId -> 结果
+    C->>S: 相同 requestId 重试
+    S-->>C: 直接返回已有结果
+```
+
+ID 必须在第一次尝试前生成，不能每次重试重新生成。
+
+### 数据库唯一约束
+
+```sql
+CREATE TABLE jobs (
+  request_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL
+);
+```
+
+并发重复请求由唯一约束挡住，而不是先查再插的竞态逻辑。
+
+### 状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Running
+    Running --> Succeeded
+    Running --> Failed
+    Failed --> Running: 明确允许的重试
+    Succeeded --> [*]
+```
+
+重试只允许从明确的失败状态进入，不允许已完成任务再次执行。
+
+### 可重复写入
+
+覆盖同一 key 的值，而不是每次都追加：
+
+```text
+set(key, value)  幂等
+increment(key)   非幂等
+append(line)     非幂等
+```
+
+## 工具层如何处理“未知结果”
+
+最危险的状态不是“明确失败”，而是“请求发出后进程崩溃，不知道是否成功”。
+
+这时不能盲目重试有副作用的工具。需要：
+
+1. 查询外部系统确认结果。
+2. 用业务唯一键去重。
+3. 把操作标记为 `unknown`，要求人工或补偿流程。
+
+Pi 的 `AgentTool.replay` 类型包含 `"never" | "safe"`，用于描述持久化运行时对未知结果的恢复策略。一般工具不自动获得这种保证，Durable 的执行模型更关心这一点。
+
+## Session 恢复不等于 Durable 恢复
+
+基础 Pi Session：
+
+```text
+保存消息和 entry
+重启后可以打开并继续对话
+```
+
+它不自动保证：
+
+```text
+崩溃时正在运行的工具一定完成
+外部副作用只发生一次
+进程恢复后自动接续同一 run
+```
+
+`packages/durable` 是 Experimental 的持久化执行层，提供 task、submission、turn、run、原子 commit、恢复被中断运行和 `requestId` 等概念。它解决的范围更大，但仍在演进。
+
+不要把“有 JSONL Session”误解为“任何工具调用都具备事务恢复”。
+
+## `abort` 与重试
+
+取消时要处理：
+
+- 正在退避的 timer。
+- 正在等待的 Provider 请求。
+- 正在执行的工具。
+- 待发的队列消息。
+- UI 的重试指示器。
+
+`AgentSession.abort()` 会停止 Agent run、重试、Compaction 和 branch summary，并等待空闲。`dispose()` 进一步解除订阅和资源。
+
+如果 abort 发生在重试状态，后续 `agent_settled` 的 `aborted` 应为真。不要把它显示成最终失败或最终回答。
+
+## 一个可取消退避练习
+
+```js
+async function retry(operation, {
+  maxRetries = 2,
+  baseDelayMs = 10,
+  signal
+} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation(attempt);
+    } catch (error) {
+      if (attempt >= maxRetries || signal?.aborted) throw error;
+      const delayMs = baseDelayMs * 2 ** attempt;
+      console.log(`等待 ${delayMs}ms 后重试`);
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, delayMs);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("Aborted"));
+        }, { once: true });
+      });
+    }
+  }
+}
+
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 15);
+
+try {
+  await retry(async () => {
+    throw new Error("temporary");
+  }, { signal: controller.signal, baseDelayMs: 20 });
+} catch (error) {
+  console.log(error.message);
+}
+```
+
+这个示例省略了错误分类和监听器清理，仅用于观察退避与取消。真实实现必须先判断错误是否可重试。
+
+## 重试设计检查表
+
+```text
+[ ] 只重试明确的瞬时错误
+[ ] 有最大尝试次数
+[ ] 有上限退避
+[ ] 可取消
+[ ] 失败尝试可观察
+[ ] overflow 走压缩而不是原样重试
+[ ] 有副作用的工具使用幂等键
+[ ] 重启恢复与运行中恢复分开设计
+[ ] 重试不会叠加多层无界循环
+```
+
+## 源码定位
+
+```text
+packages/ai/src/utils/retry.ts
+  RetryPolicy
+  retryDelayMs
+  retryAssistantCall
+  isRetryableAssistantError
+packages/coding-agent/src/core/settings-defaults.ts
+  retry 默认值
+packages/coding-agent/src/core/agent-session.ts
+  _isRetryableError
+  _prepareRetry
+  _finishCancelledRetry
+  auto_retry 事件
+packages/coding-agent/src/core/compaction/
+  overflow recovery
+```
+
+```bash
+rg -n "maxRetries|retryDelayMs|auto_retry|_prepareRetry|isContextOverflow" packages/ai/src packages/coding-agent/src
+```
+
+## 自测
+
+1. 为什么认证错误和配额耗尽不应自动重试？
+2. 默认最多 3 次重试，第一次正常调用算不算一次？
+3. 为什么上下文溢出要走 Compaction？
+4. 重试时如何避免模型看到上一次失败回复？
+5. 幂等键为什么必须在第一次请求前生成？
+6. Session 持久化为什么不等于工具副作用只执行一次？
+7. abort 时退避等待还需要处理什么？
+
+## 下一阶段
+
+Agent 原理主线已完成。接下来进入 [第 50 章 pi-ai：模型与 Provider](50-pi-ai.md)，把消息、模型目录、认证、流式 API 与真实包结构对应起来。

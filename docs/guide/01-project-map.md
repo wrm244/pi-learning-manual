@@ -1,0 +1,261 @@
+# 第 1 章 仓库地图与核心概念
+
+## 本章目标
+
+认识 Pi 仓库的目录结构、各包职责、核心术语和一次请求的完整数据流。读完后，你应能判断一个功能大概属于哪个包，不再把整个仓库看成黑箱。
+
+## 仓库是什么
+
+根目录的 `package.json` 显示这是一个 npm workspaces monorepo：
+
+```json
+{
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22.19.0" }
+}
+```
+
+三个事实很重要：
+
+- `"type": "module"`：`.js` 文件按 ES Module 解释，使用 `import`/`export`。
+- `packages/*` 和 `apps/*` 都是独立 workspace，各自有 `package.json`。
+- 根目录负责统一构建、检查、测试和发布，不把所有代码塞进一个包。
+
+## 顶层目录
+
+```text
+pi/
+├── packages/          可发布、可复用的库与运行时
+├── apps/              实验性或部署型应用
+├── examples/          示例（部分包内也有 examples）
+├── scripts/           构建、检查、发布辅助脚本
+├── docs/              仓库级文档和本手册
+├── package.json       根 workspace 配置
+├── tsconfig.json      TypeScript 根配置
+└── test.sh            非 e2e 测试入口
+```
+
+读源码时，先分清楚“库”和“应用”：
+
+- `packages` 是能力层，通常有明确导出。
+- `apps` 是组装层，可能依赖多个包，也可能处于实验状态。
+- `docs` 和 README 是使用说明，不一定与最新实现完全同步；最终以源码为准。
+
+## 核心包
+
+| 包 | 作用 | 学习优先级 |
+|---|---|---|
+| `packages/ai` | 模型类型、Provider、认证、流式 API、模型目录 | 高 |
+| `packages/agent` | 低层 Agent Loop、工具执行、事件、Agent 类 | 最高 |
+| `packages/coding-agent` | Pi CLI、Session、内置工具、扩展、TUI、RPC、SDK | 最高 |
+| `packages/tui` | 终端 UI 组件与差分渲染 | 中 |
+| `packages/mcp` | MCP 客户端与传输 | 中 |
+| `packages/codemode` | QuickJS 沙箱内执行模型生成的 JavaScript | 中 |
+| `packages/durable` | 可恢复的持久化 Agent 运行时，Experimental | 进阶 |
+| `packages/chord` | 跨进程对象运行时、插件、热重载 | 进阶 |
+| `packages/env` | 远程执行环境与 Rust daemon | 进阶 |
+| `packages/schema` | JSON Schema 构建与校验 | 基础工具 |
+| `packages/telemetry` | 显式遥测契约 | 基础工具 |
+
+### `packages/ai`
+
+它回答“怎样和模型说话”：
+
+- 消息是什么形状。
+- 一个模型有哪些能力、上下文窗口和价格。
+- 如何把请求转换成某个 Provider 的协议。
+- 如何解析流式事件。
+- 如何保存和解析凭证。
+
+它不负责 Agent 循环，也不负责 Session 文件。它只提供模型访问能力。
+
+### `packages/agent`
+
+它回答“模型和工具如何循环”：
+
+- 接收消息和工具。
+- 调用 `StreamFn`。
+- 发出 `message_start`、`tool_execution_start` 等事件。
+- 执行工具并把结果写回上下文。
+- 处理 steering、follow-up、取消和 turn 结束决策。
+
+它尽量不依赖具体 UI、文件格式或 Provider 实现。
+
+### `packages/coding-agent`
+
+它是用户实际运行的 Pi：
+
+- 解析命令行参数。
+- 加载配置、凭证、模型、扩展、Skill、Prompt Template。
+- 创建 `AgentSession`。
+- 提供内置工具。
+- 把 Agent 事件渲染成 TUI、JSON 或 RPC。
+- 把消息持久化为 Session 文件。
+- 导出 SDK API。
+
+可以把它理解为“把 `ai` 和 `agent` 组装成产品”的包。
+
+### `packages/tui`
+
+它提供终端 UI 基础设施：
+
+- 组件渲染。
+- 差分刷新。
+- 键盘、鼠标、焦点、Overlay。
+- Markdown、编辑器、选择列表等组件。
+
+它不决定 Agent 逻辑，只负责把状态显示到终端。
+
+## 应用
+
+### `apps/p4`
+
+目标是“一人一个 Pi 服务”。每个 session 运行在独立 worker 中，基于 Chord 和 Durable。它要求比根仓库更高的 Node 版本，属于高级全栈案例。
+
+### `apps/p2`
+
+实验性 Web UI，README 明确标注 prototype。它适合观察“浏览器如何驱动 Pi”，但不应当作稳定主干。学习时先掌握 `packages/coding-agent`，再看 p2。
+
+## 一次请求的完整数据流
+
+下面是最小化、但概念完整的链路：
+
+```mermaid
+flowchart TD
+    U["1. 用户在 TUI 输入"] --> Main["2. main.ts 解析参数并创建 Runtime"]
+    Main --> Prompt["3. AgentSession.prompt()<br/>处理扩展命令 / Skill / 模板"]
+    Prompt --> Prep["4. 准备运行，必要时 Compaction"]
+    Prep --> Branch["5. 从 SessionManager 取当前分支"]
+    Branch --> System["6. 组装 System Prompt / 工具声明 / 项目上下文"]
+    System --> Agent["7. Agent.prompt() 启动 agentLoop"]
+    Agent --> AI["8. 通过 StreamFn 调用 pi-ai"]
+    AI --> Stream["9. Provider 返回文本与 toolCall"]
+    Stream --> Tool["10-11. 执行 read 工具并生成 toolResult"]
+    Tool --> Back["12. toolResult 加回消息数组"]
+    Back --> Again["13-14. 再次调用模型并得到最终文本"]
+    Again --> Store["15. 追加消息和状态 entry"]
+    Store --> UI["16. TUI 收到事件并更新界面"]
+```
+
+注意第 8 步和第 13 步：模型不是“执行一次函数就结束”，而是在工具结果返回后再次被调用。
+
+## 六个核心概念
+
+### AgentMessage
+
+Agent 内部的消息类型。它可以包含标准 LLM 消息，也可以包含扩展自定义的消息。模型不能直接理解所有 `AgentMessage`，所以请求前要经过 `convertToLlm` 转换。
+
+### Message
+
+`packages/ai` 定义的模型可见消息：
+
+```text
+system | user | assistant | toolResult
+```
+
+只有这四类会进入 Provider 请求。
+
+### Tool Call
+
+助手消息中的一种内容块。模型输出“我想调用 `read`，参数是 `{ path: "package.json" }`”，宿主验证参数并执行工具。
+
+### Tool Result
+
+工具执行结果，作为 `toolResult` 消息回到模型。它必须带上对应的 `toolCallId`，否则模型无法把结果和请求对应起来。
+
+### Session
+
+Pi 对一次对话的完整记录，包括消息、模型切换、Compaction、扩展状态等。它是追加式树结构，不是简单的消息数组。
+
+### Event
+
+运行过程中发出的通知，例如：
+
+```text
+agent_start
+turn_start
+message_start
+message_update
+tool_execution_start
+tool_execution_end
+agent_end
+agent_settled
+```
+
+TUI、JSON 模式、RPC 和 SDK 都通过事件观察运行，而不是直接读内部变量。
+
+## 为什么需要两层 Agent
+
+`packages/agent` 提供通用循环，`packages/coding-agent` 提供产品能力。这种分层有三个好处：
+
+1. 低层循环可以独立测试，不依赖终端和文件系统。
+2. Provider 可以替换，不改变 Agent 控制流。
+3. 产品层可以增加 Session、扩展、工具和 UI，而不污染核心循环。
+
+读源码时，看到某个行为要问两个问题：
+
+- 这是“循环本身”的职责，还是“产品编排”的职责？
+- 它是在 `packages/agent` 还是 `packages/coding-agent` 实现？
+
+例如，“工具执行完再调用模型”属于循环；“把工具结果写入 JSONL 文件”属于产品层。
+
+## 稳定与实验
+
+仓库中不是所有包都同等稳定。阅读 README 和源码注释时注意：
+
+- `packages/durable` 标注 Experimental。
+- `apps/p2` 标注 prototype，可能被替换。
+- `apps/p4` 依赖较新的 Node 和 Chord 设计，使用前先读其文档。
+
+学习时可以先读实验代码，但不要把实验 API 写进长期项目，也不要把实验实现当作当前稳定行为。
+
+## 构建顺序
+
+根 `npm run build` 的顺序是：
+
+```mermaid
+flowchart LR
+    Telemetry["telemetry"] --> Schema["schema"]
+    Schema --> Chord["chord"]
+    Chord --> TUI["tui"]
+    TUI --> Codemode["codemode"]
+    Codemode --> MCP["mcp"]
+    MCP --> AI["ai"]
+    AI --> Durable["durable"]
+    Durable --> Env["env"]
+    Env --> Agent["agent"]
+    Agent --> CodingAgent["coding-agent"]
+```
+
+这不是随便排的。后构建的包可能导入前面包的产物。读构建错误时，先检查依赖包是否已经构建。
+
+## 源码阅读入口
+
+建议从这些文件开始：
+
+```text
+packages/agent/src/agent-loop.ts
+packages/agent/src/agent.ts
+packages/agent/src/types.ts
+packages/ai/src/types.ts
+packages/coding-agent/src/main.ts
+packages/coding-agent/src/core/agent-session.ts
+packages/coding-agent/src/core/session-manager.ts
+packages/coding-agent/src/core/sdk.ts
+```
+
+不要一上来读完整文件。先搜索导出类型和函数名，再读调用链。
+
+## 自测
+
+1. `packages/ai` 和 `packages/agent` 的职责边界是什么？
+2. 为什么 `AgentMessage` 需要转换成 `Message`？
+3. Tool Call 与普通文本内容有什么区别？
+4. Session 为什么不是简单的消息数组？
+5. `p2` 和 `p4` 为什么不适合作为初学主线？
+6. 根构建顺序中，为什么 `agent` 在 `ai` 之后？
+
+## 下一章
+
+[第 2 章 开发环境与第一次运行](02-dev-environment.md) 会把仓库跑起来，并说明哪些命令可以安全执行、哪些测试会调用真实服务。

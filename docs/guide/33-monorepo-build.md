@@ -1,0 +1,248 @@
+# 第 33 章 Monorepo 构建顺序与包边界
+
+## 本章目标
+
+理解 Pi 为什么必须按固定顺序构建，`src/` 与 `dist/` 各自扮演什么角色，以及如何判断一次修改会影响哪些包。
+
+## 构建不是把所有目录编译一遍
+
+Pi 的包之间有依赖：
+
+```mermaid
+flowchart TD
+    Telemetry["telemetry"] --> Schema["schema"]
+    Schema --> Chord["chord"]
+    Schema --> TUI["tui"]
+    Chord --> Codemode["codemode"]
+    TUI --> MCP["mcp"]
+    Codemode --> AI["ai"]
+    MCP --> AI
+    AI --> Durable["durable"]
+    Durable --> Env["env"]
+    Env --> Agent["agent"]
+    Agent --> CodingAgent["coding-agent"]
+```
+
+这张图表达的是大致层次，不表示每个箭头都是直接依赖。准确关系看各包的 `package.json` 和构建配置。
+
+如果先构建 `coding-agent`，它会尝试读取 `@earendil-works/pi-agent-core` 的 `dist/*.d.ts`，但 `agent` 还没构建，就会失败。
+
+## 根构建命令
+
+完整命令在根 `package.json` 的 `build` 字段。它的核心形式是：
+
+```bash
+cd packages/telemetry && npm run build
+cd ../schema && npm run build
+cd ../chord && npm run build
+cd ../tui && npm run build
+cd ../codemode && npm run build
+cd ../mcp && npm run build
+cd ../ai && npm run build
+cd ../durable && npm run build
+cd ../env && npm run build
+cd ../agent && npm run build
+cd ../coding-agent && npm run build
+```
+
+实际字段是一条连续的 `&&` 命令，任一包失败就停止。这种顺序叫拓扑顺序：被依赖的包先构建。
+
+## src 与 dist
+
+开发时编辑：
+
+```text
+packages/agent/src/agent.ts
+```
+
+构建后生成：
+
+```text
+packages/agent/dist/agent.js
+packages/agent/dist/agent.d.ts
+```
+
+发布包的入口指向 `dist`：
+
+```json
+{
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}
+```
+
+因此：
+
+- 改源码后，运行已构建的 CLI 不会自动看到变化。
+- 类型检查可以直接检查源码，不要求先构建全部包。
+- 运行依赖 `dist` 的集成测试前，需要先构建。
+
+## 构建配置为什么指向 dist
+
+`packages/coding-agent/tsconfig.build.json` 中有类似：
+
+```json
+{
+  "paths": {
+    "@earendil-works/pi-agent-core": ["../agent/dist/index.d.ts"],
+    "@earendil-works/pi-ai": ["../ai/dist/index.d.ts"]
+  }
+}
+```
+
+发布时 `coding-agent` 依赖的是已发布的 `agent` 包，而不是仓库里的 `agent/src`。用 `dist` 做构建解析，能验证真实发布边界。
+
+根 `tsconfig.json` 则把包名指向 `src`。这是为了让编辑器、类型检查和测试能跨包查看源码。两套配置服务不同目的，不矛盾。
+
+## 包边界
+
+一个包只能从另一个包的公开入口导入：
+
+```ts
+import { Agent } from "@earendil-works/pi-agent-core";
+```
+
+不要：
+
+```ts
+import { Agent } from "../../agent/src/agent.ts";
+```
+
+也不要用未在 `exports` 中声明的深层路径。包边界带来：
+
+- 明确的公共 API。
+- 独立的构建和发布。
+- 依赖方向可检查。
+- 避免循环依赖。
+
+如果确实需要新的公共能力，应在被依赖包的 `src/index.ts` 导出，或增加明确的 `exports` 子路径。
+
+## 工作区与构建
+
+`npm run build --workspace=...` 只构建一个包，不会自动构建它的依赖。第一次拉取仓库后，应先在根目录完整构建，或者按依赖顺序构建所需包。
+
+常见流程：
+
+```bash
+npm install --ignore-scripts
+npm run build
+```
+
+如果只改了文档，通常不需要构建。只改了某个包的测试，可能只需要该包源码和已有构建产物。
+
+## check 与 build
+
+根检查：
+
+```bash
+npm run check
+```
+
+它做格式检查、依赖检查、导入图检查、安装锁检查和 `tsc --noEmit`，不会生成 `dist/`。
+
+构建：
+
+```bash
+npm run build
+```
+
+它生成可运行、可发布的产物。
+
+推荐验证顺序：
+
+1. 修改后运行 `npm run check`。
+2. 需要运行已构建产物时运行 `npm run build`。
+3. 运行与修改相关的测试。
+
+不要用 `npm run build` 代替类型检查，也不要用类型检查代替实际运行。
+
+## 源码依赖图怎么读
+
+从一个入口开始：
+
+```ts
+// packages/coding-agent/src/index.ts
+export * from "./core/sdk.ts";
+```
+
+继续看它导入了谁：
+
+```ts
+import { AgentSession } from "./core/agent-session.ts";
+import { SessionManager } from "./core/session-manager.ts";
+```
+
+再跳到对应文件，看它又导入了哪些包。每遇到一个 `@earendil-works/...`，就回到该包的 `src/index.ts` 或相应模块。
+
+推荐用 `rg` 定位符号，而不是靠目录猜测：
+
+```bash
+rg -n "export class AgentSession" packages/coding-agent/src
+rg -n "createAgentSession" packages/coding-agent/src
+```
+
+## 一个修改影响哪些包
+
+假设修改 `packages/ai/src/types.ts` 的 `Usage`：
+
+1. `ai` 自己的测试。
+2. 依赖 `Usage` 的 `agent`。
+3. 依赖 `agent` 的 `coding-agent`。
+4. 使用 `coding-agent` 的 `p2`、`p4` 或示例。
+
+类型检查会帮助发现签名不兼容，但运行时行为变化仍需测试。不要只看当前文件里的编译错误。
+
+## 常见构建问题
+
+### 找不到 `dist/index.d.ts`
+
+原因通常是依赖包没构建，或构建顺序错误。先确认：
+
+```bash
+ls packages/agent/dist/index.d.ts
+```
+
+再按根构建顺序构建。
+
+### 修改源码后运行结果没变
+
+你可能运行的是旧 `dist`。确认实际执行路径，重新构建对应包。
+
+### 测试导入旧代码
+
+某些测试从 `dist` 加载工作区包，某些测试从源码加载。看包的 Vitest 配置和测试导入方式，不能假设所有测试都读 `src`。
+
+### 循环依赖
+
+如果 A 导入 B，B 又导入 A，构建顺序无法满足。应把共享类型或接口下沉到更基础的包，或通过回调/依赖注入解除循环。
+
+## 实验
+
+1. 列出所有 workspace 名称：
+
+```bash
+node -e '
+const fs=require("node:fs");
+for (const dir of ["packages","apps"]) {
+  for (const name of fs.readdirSync(dir)) {
+    const file=`${dir}/${name}/package.json`;
+    if (fs.existsSync(file)) console.log(require(`./${file}`).name);
+  }
+}
+'
+```
+
+2. 查看 `packages/agent/package.json` 的依赖，判断它必须先构建哪些包。
+3. 在 `packages/agent/src/index.ts` 找一个导出，追踪到定义文件，再找出另一个包对它的使用。
+
+## 自测
+
+1. 为什么构建顺序不能任意调整？
+2. 根 `tsconfig` 与 `tsconfig.build.json` 为什么指向不同位置？
+3. `npm run check` 为什么不生成 `dist`？
+4. 什么时候可以直接导入另一个包的 `src`？为什么通常不应该？
+5. 修改基础类型后，如何判断影响范围？
+
+## 下一章
+
+下一章讨论安全、信任与沙箱，解释为什么“项目已信任”不等于“代码安全”。

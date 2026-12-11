@@ -1,0 +1,356 @@
+# 第 11 章 值、对象与 JSON
+
+## 本章目标
+
+分清原始值与对象引用，理解可变性、浅拷贝、深拷贝、相等判断和 JSON 序列化。Agent 项目中的消息、工具参数、配置和 Session 记录都是嵌套对象，这些知识会直接影响你能否正确修改数据。
+
+## 先看一个会悄悄改坏数据的问题
+
+下面这段代码看起来只是“复制配置再修改副本”：
+
+```js
+const original = {
+  model: "demo",
+  options: { temperature: 0 },
+};
+
+const copy = { ...original };
+copy.options.temperature = 1;
+
+console.log(original.options.temperature);
+```
+
+输出是 `1`，不是 `0`。原因不是 `...` 失效了，而是它只复制了外层对象。`original.options` 和 `copy.options` 仍然指向同一个嵌套对象。
+
+```mermaid
+flowchart LR
+    Original["original 变量"] --> Root["外层对象"]
+    Copy["copy 变量"] --> Root
+    Root --> Options["options 对象"]
+    Options --> Temperature["temperature"]
+```
+
+在 Agent 项目里，这种错误尤其危险。你可能只想修改“这一次请求的临时配置”，却改到了共享的 Session 记录、工具参数或 UI 正在读取的消息对象。
+
+所以本章不是背诵类型名称，而是要建立一个画面：**变量里装的是值；当值是对象时，变量保存的是指向对象的引用。**
+
+## 原始值
+
+JavaScript 的原始值包括：
+
+```js
+undefined
+null
+boolean
+number
+bigint
+string
+symbol
+```
+
+原始值按值比较：
+
+```js
+const a = 1;
+const b = 1;
+console.log(a === b); // true
+
+const s1 = "pi";
+const s2 = "pi";
+console.log(s1 === s2); // true
+```
+
+字符串不可变：
+
+```js
+let name = "pi";
+name.toUpperCase();
+console.log(name); // "pi"
+name = name.toUpperCase();
+console.log(name); // "PI"
+```
+
+## 对象与数组是引用
+
+```js
+const a = { count: 1 };
+const b = a;
+b.count = 2;
+console.log(a.count); // 2
+```
+
+`a` 和 `b` 指向同一个对象。`const` 只禁止重新赋值变量，不禁止修改对象内容：
+
+```js
+const config = { debug: false };
+config.debug = true; // 允许
+// config = {};      // 不允许
+```
+
+数组同理：
+
+```js
+const list = [1, 2];
+const alias = list;
+alias.push(3);
+console.log(list); // [1, 2, 3]
+```
+
+## 比较的是引用
+
+```js
+console.log({ a: 1 } === { a: 1 }); // false
+console.log([1] === [1]);             // false
+
+const x = { a: 1 };
+const y = x;
+console.log(x === y); // true
+```
+
+对象内容相同不代表同一个对象。需要比较内容时要逐字段比较，或使用专门的深比较工具。仓库规则明确要求不要为了比较而反复 `JSON.stringify`，因为每次都会分配字符串。
+
+## 浅拷贝
+
+对象展开：
+
+```js
+const original = { a: 1, nested: { b: 2 } };
+const copy = { ...original };
+
+copy.a = 10;
+console.log(original.a); // 1
+
+copy.nested.b = 20;
+console.log(original.nested.b); // 20
+```
+
+展开只复制第一层。嵌套对象仍然是共享引用。
+
+数组浅拷贝：
+
+```js
+const numbers = [1, 2, 3];
+const copy = [...numbers];
+```
+
+`Array.prototype.slice()`、`Object.assign()` 也属于浅拷贝。
+
+## 深拷贝
+
+需要完全独立时可以使用 `structuredClone`：
+
+```js
+const original = {
+  a: 1,
+  nested: { b: 2 },
+  list: [1, 2, 3],
+};
+
+const copy = structuredClone(original);
+copy.nested.b = 20;
+console.log(original.nested.b); // 2
+```
+
+`structuredClone` 不能克隆函数、Promise、类实例的方法等。它适合纯数据。
+
+不要用 `JSON.parse(JSON.stringify(value))` 做通用深拷贝，因为它会：
+
+- 丢失 `undefined`、函数、`Symbol`。
+- 把 `NaN`、`Infinity` 变成 `null`。
+- 把 `Date` 变成字符串。
+- 把 `Map`、`Set` 变成空对象。
+- 在循环引用时抛错。
+
+## 对象与 JSON 不是一回事
+
+JavaScript 对象：
+
+```js
+const value = {
+  name: "pi",
+  fn: () => 1,
+  when: new Date(),
+  missing: undefined,
+};
+```
+
+JSON 只支持：
+
+```text
+null, boolean, number, string, array, object
+```
+
+并且对象的键必须是字符串。`JSON.stringify(value)` 会得到：
+
+```json
+{"name":"pi","when":"2025-01-01T00:00:00.000Z"}
+```
+
+函数和 `undefined` 被忽略。数组里的 `undefined` 会变成 `null`。
+
+## `JSON.stringify` 的常用参数
+
+```js
+JSON.stringify(value, null, 2);
+```
+
+第三个参数控制缩进。日志和示例中常用 2 个空格。不要在生产环境的每个热路径都做格式化，开销更高。
+
+第二个参数可以是替换函数：
+
+```js
+const safe = JSON.stringify(user, (key, value) => {
+  if (key === "password") return "[redacted]";
+  return value;
+});
+```
+
+也可以用数组选择字段：
+
+```js
+JSON.stringify(user, ["id", "name"]);
+```
+
+## `JSON.parse` 的错误边界
+
+```js
+try {
+  const data = JSON.parse(text);
+  console.log(data);
+} catch (error) {
+  console.error("invalid JSON", error);
+}
+```
+
+`JSON.parse` 返回 `any` 或 `unknown` 风格的动态值。不要因为解析成功就假设字段存在：
+
+```js
+const data = JSON.parse(text);
+if (typeof data !== "object" || data === null) {
+  throw new Error("expected object");
+}
+if (typeof data.name !== "string") {
+  throw new Error("name must be a string");
+}
+```
+
+真实项目中，外部文件、HTTP 请求、模型工具参数都属于信任边界，必须校验。
+
+## 数字细节
+
+```js
+0.1 + 0.2 === 0.3; // false
+Number.isInteger(1.0); // true
+Number.isFinite(Infinity); // false
+Number.isNaN(NaN); // true
+```
+
+金融计算不要直接用浮点数累加。Agent 的 Token 计数和费用通常用整数或专门的处理方式，但仍要避免累计误差。
+
+大整数使用 `bigint`：
+
+```js
+const big = 9007199254740993n;
+```
+
+`bigint` 不能直接和 `number` 混算，也不能直接 JSON 序列化。
+
+## 可选链与空值合并
+
+```js
+const city = user?.profile?.address?.city;
+const name = input ?? "anonymous";
+```
+
+- `?.` 在左边是 `null` 或 `undefined` 时短路。
+- `??` 只在左边是 `null` 或 `undefined` 时使用右边。
+
+不要混淆：
+
+```js
+0 || 10;  // 10
+0 ?? 10;  // 0
+"" || "x"; // "x"
+"" ?? "x"; // ""
+```
+
+## 在 Agent 数据中的应用
+
+一条助手消息可能是：
+
+```js
+{
+  role: "assistant",
+  content: [
+    { type: "text", text: "I will read the file." },
+    { type: "toolCall", id: "call_1", name: "read", arguments: { path: "package.json" } }
+  ],
+  usage: { input: 120, output: 30 },
+  stopReason: "toolUse"
+}
+```
+
+如果你做浅拷贝后修改 `content[0].text`，原消息也会变。错误的“修改历史”可能破坏 Session 一致性或 UI 显示。
+
+安全的做法通常是创建新对象，而不是原地改共享状态：
+
+```js
+const updated = {
+  ...message,
+  content: message.content.map((block) =>
+    block.type === "text" ? { ...block, text: "new text" } : block
+  ),
+};
+```
+
+## 常见误区
+
+### `const` 等于对象不可变
+
+`const` 限制的是变量重新指向另一个值，不是对象内部字段：
+
+```js
+const config = { debug: false };
+config.debug = true; // 合法
+
+// config = { debug: true }; // 语法错误
+```
+
+需要“只读视图”时，应该由代码约定、类型或 `Object.freeze()` 表达。即使冻结，也要先确认被冻结的对象有没有嵌套。`Object.freeze()` 默认只冻结第一层。
+
+### 浅拷贝等于深拷贝
+
+下面三种写法都只复制第一层：
+
+```js
+const a = { ...source };
+const b = Object.assign({}, source);
+const c = array.slice(); // 仅用于数组
+```
+
+只要字段里还有对象、数组、`Map` 或 `Set`，就要继续问：这些内部值是否也需要独立。
+
+### 用 `JSON.parse(JSON.stringify(value))` 做通用深拷贝
+
+它看起来短，但会丢失 `undefined`、函数和 `Symbol`，改变日期类型，把 `Map`/`Set` 变成空对象，还会在循环引用时抛错。纯数据可以优先考虑 `structuredClone()`；包含函数、类实例或特殊对象时，要写明确的复制逻辑。
+
+### 解析成功就认为数据可信
+
+`JSON.parse` 只保证“文本符合 JSON 语法”，不保证字段存在、类型正确或数值在范围内。外部 JSON 是信任边界，必须校验。比如模型返回的 `{ "path": 7 }` 是合法 JSON，但不是合法的路径参数。
+
+### 用 `===` 比较对象内容
+
+`===` 比较的是引用。两个字段完全相同的对象不是同一个对象，除非它们共享同一个引用。需要按内容比较时，逐字段比较，或者使用项目已有的深比较工具；不要在热路径里反复 `JSON.stringify` 来比较。
+
+## 自测
+
+1. `const` 对象为什么可以修改属性？
+2. 浅拷贝和深拷贝的区别是什么？
+3. 两个内容相同的对象为什么 `===` 为 `false`？
+4. `JSON.stringify` 会丢失哪些值？
+5. `??` 和 `||` 有什么区别？
+6. 为什么外部 JSON 解析后还要校验字段？
+
+## 下一章
+
+[第 12 章 函数、作用域与闭包](12-js-functions-closures.md) 会解释回调如何记住外部状态，以及为什么扩展和事件处理器能长期访问配置。

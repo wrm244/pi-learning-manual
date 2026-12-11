@@ -1,0 +1,307 @@
+# 第 18 章 类、this 与对象建模
+
+## 本章目标
+
+理解 `class` 字段、构造函数、方法、私有字段、继承、`this` 绑定和组合。Pi 的 `SessionManager`、`AgentSession`、`OutputAccumulator` 等对象都封装了状态和行为，读懂类定义是读源码的基本功。
+
+## 最小类
+
+```js
+class Counter {
+  constructor(start = 0) {
+    this.value = start;
+  }
+
+  increment() {
+    this.value += 1;
+    return this.value;
+  }
+}
+
+const counter = new Counter(10);
+console.log(counter.increment()); // 11
+```
+
+`new Counter(10)` 创建实例。构造函数中的 `this` 指向新实例。方法中的 `this` 通常指向调用它的实例。
+
+## 字段声明
+
+现代 JavaScript 支持类字段：
+
+```js
+class Session {
+  messages = [];
+  leafId = null;
+
+  append(message) {
+    this.messages.push(message);
+    this.leafId = message.id;
+  }
+}
+```
+
+每个实例都有自己的字段值。不要把一个可变对象放在原型上共享，除非你确实需要全局共享状态。
+
+## 私有字段
+
+以 `#` 开头的字段只能在类内部访问：
+
+```js
+class Queue {
+  #items = [];
+
+  push(item) {
+    this.#items.push(item);
+  }
+
+  shift() {
+    return this.#items.shift();
+  }
+}
+
+const queue = new Queue();
+queue.push("a");
+console.log(queue.shift()); // "a"
+```
+
+外部代码不能写 `queue.#items`。这适合保护内部不变量，但不要把所有字段都私有化到连调试都困难。对需要被外部读取的状态，提供明确方法。
+
+## `this` 取决于调用方式
+
+```js
+class Runner {
+  name = "runner";
+
+  run() {
+    console.log(this.name);
+  }
+}
+
+const runner = new Runner();
+runner.run(); // "runner"
+
+const run = runner.run;
+run(); // 报错或输出 undefined，取决于严格模式
+```
+
+把方法单独取出后，调用时的 `this` 不再指向原实例。浏览器事件回调和 Node 回调中经常遇到这个问题。
+
+### 箭头函数捕获外层 `this`
+
+```js
+class Runner {
+  name = "runner";
+
+  start() {
+    setTimeout(() => {
+      console.log(this.name); // 箭头函数沿用 start 的 this
+    }, 10);
+  }
+}
+```
+
+箭头函数没有自己的 `this`，它捕获定义位置的 `this`。类字段箭头函数也常用：
+
+```js
+class Runner {
+  name = "runner";
+
+  run = () => {
+    console.log(this.name);
+  };
+}
+
+const run = new Runner().run;
+run(); // "runner"
+```
+
+代价是每个实例都会创建一个新的函数对象，而不是共享原型方法。大量实例时要注意内存。
+
+### `.bind(this)`
+
+```js
+class Runner {
+  name = "runner";
+
+  constructor() {
+    this.run = this.run.bind(this);
+  }
+
+  run() {
+    console.log(this.name);
+  }
+}
+```
+
+它同样创建绑定后的新函数。现代代码更常用箭头函数，或调用 `.bind` 时明确说明原因。
+
+## 静态成员
+
+```js
+class SessionId {
+  static create() {
+    return crypto.randomUUID();
+  }
+}
+
+console.log(SessionId.create());
+```
+
+静态方法属于类本身，不属于实例。工具函数如果不需要实例状态，通常做成普通函数，而不是为了“面向对象”塞进静态类。
+
+## getter 与 setter
+
+```js
+class Usage {
+  input = 0;
+  output = 0;
+
+  get total() {
+    return this.input + this.output;
+  }
+}
+
+const usage = new Usage();
+usage.input = 10;
+usage.output = 20;
+console.log(usage.total); // 30
+```
+
+getter 看起来像属性，但每次读取都执行逻辑。不要在 getter 中做昂贵计算、I/O 或修改状态，否则调试时很容易误判。
+
+## 继承
+
+```js
+class StorageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "StorageError";
+  }
+}
+
+class FileStorageError extends StorageError {
+  constructor(path, cause) {
+    super(`文件存储失败: ${path}`, { cause });
+    this.name = "FileStorageError";
+    this.path = path;
+  }
+}
+```
+
+继承适合表达“是一种”的关系。`FileStorageError` 是一种 `StorageError`，`StorageError` 是一种 `Error`。
+
+不要为了复用几行代码建立过深继承。组合通常更清晰：
+
+```js
+class SessionManager {
+  constructor(storage) {
+    this.storage = storage;
+  }
+}
+```
+
+这里 `SessionManager` 使用 storage，而不是继承 storage。
+
+```mermaid
+flowchart TD
+    File["FileStorageError 实例"] --> FileProto["FileStorageError.prototype"]
+    FileProto --> StorageProto["StorageError.prototype"]
+    StorageProto --> ErrorProto["Error.prototype"]
+    ErrorProto --> ObjectProto["Object.prototype"]
+    Lookup["读取实例属性时沿原型链向上查找"] -.-> File
+```
+
+## 类的职责边界
+
+一个好的类通常满足：
+
+- 状态集中在一个明确位置。
+- 外部通过方法和事件观察变化。
+- 内部字段不被随意修改。
+- 构造完成后不会处于半初始化状态。
+- 释放资源有明确方法。
+
+阅读 `packages/coding-agent/src/core/session-manager.ts` 时，重点看：
+
+- 构造函数接收哪些依赖。
+- 哪些字段保存 Session 状态。
+- `append...` 和 `branch` 如何改变状态。
+- 哪些方法只读文件，哪些方法写文件。
+- 文件句柄、监听器和缓存如何关闭。
+
+## 类与事件
+
+Pi 的 `AgentSession` 既保存状态，也向外发事件。典型用法是：
+
+```ts
+const unsubscribe = session.subscribe((event) => {
+  console.log(event.type);
+});
+
+try {
+  await session.prompt("hello");
+} finally {
+  unsubscribe();
+}
+```
+
+类内部维护监听器集合，外部通过 `subscribe` 注册。必须理解返回值的含义：有些 API 返回取消订阅函数，有些返回 `void`，有些返回 `Promise`。不要凭名字猜。
+
+## 对象生命周期
+
+创建和销毁同样重要：
+
+```ts
+const { session } = await createAgentSession();
+try {
+  await session.prompt("列出文件");
+} finally {
+  session.dispose();
+}
+```
+
+`dispose()` 通常负责解绑事件、终止后台工作、释放扩展上下文。缺少清理会导致定时器继续运行、文件句柄泄漏或进程不退出。
+
+## 实验：验证 `this`
+
+```js
+class Logger {
+  prefix = "[pi]";
+
+  withMethod() {
+    console.log(this.prefix, "method");
+  }
+
+  withArrow = () => {
+    console.log(this.prefix, "arrow");
+  };
+}
+
+const logger = new Logger();
+const method = logger.withMethod;
+const arrow = logger.withArrow;
+
+try {
+  method();
+} catch (error) {
+  console.log("method failed:", error.message);
+}
+
+arrow();
+```
+
+用 `node --input-type=module` 运行，观察两种绑定方式的差异。
+
+## 自测
+
+1. `new` 调用时构造函数中的 `this` 指向什么？
+2. 为什么把实例方法作为回调传入可能丢失 `this`？
+3. 私有字段 `#items` 与普通字段有什么区别？
+4. 继承和组合各自适合什么关系？
+5. 为什么长期运行的 Session 必须有明确的 `dispose()` 或关闭流程？
+
+## 在 Pi 中继续观察
+
+阅读 `packages/agent/src/agent.ts` 的 `Agent` 类、`packages/coding-agent/src/core/agent-session.ts` 的 `AgentSession` 类和 `packages/coding-agent/src/core/tools/output-accumulator.ts` 的 `OutputAccumulator` 类。比较它们分别把哪些状态留在实例中，哪些行为交给普通函数。
+
+下一章：[第 19 章 给 JavaScript 开发者的 TypeScript](19-ts-for-js.md)。

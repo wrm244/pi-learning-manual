@@ -1,0 +1,515 @@
+# 第 86 章 源码阅读地图
+
+## 本章目标
+
+Pi 的包很多，目录也大。按字母或目录顺序读，很容易在 TUI 渲染、Chord、Durable 这些局部实现里迷路。本章给出一条以“一次请求”为主线的阅读路径：
+
+- 先读入口和类型，再读实现。
+- 先跟调用链，再看分支细节。
+- 先读低层 Agent Loop，再读产品编排层。
+- 用符号名定位，不依赖会变化的行号。
+
+读完后你应当能自己回答：
+
+1. 用户输入从哪里进入？
+2. 谁组装 system prompt 和工具声明？
+3. 谁调用 Provider？
+4. 工具结果如何回填？
+5. Session 在哪里写入？
+6. UI、RPC、SDK 分别从哪里订阅事件？
+
+## 阅读原则
+
+### 先类型，后实现
+
+TypeScript 项目里，类型定义通常比实现更稳定。先读：
+
+```text
+packages/agent/src/types.ts
+packages/ai/src/types.ts
+packages/coding-agent/src/core/extensions/types.ts
+packages/coding-agent/src/core/session-manager.ts 中的 entry 类型
+```
+
+看清字段和 tagged union，再读函数如何填充这些字段。
+
+### 先调用链，后分支
+
+不要一上来读完整个 `agent-session.ts`。先找：
+
+```text
+prompt()
+_startRun()
+agent.prompt()
+agentLoop()
+```
+
+跟一遍正常路径，再回来看 retry、compaction、abort、queue 等分支。
+
+### 用符号搜索
+
+```bash
+rg -n "class AgentSession" packages/coding-agent/src
+rg -n "function agentLoop" packages/agent/src
+rg -n "createAgentSession" packages/coding-agent/src
+rg -n "agent_settled" packages/coding-agent/src
+```
+
+行号会随代码变化，符号名更可靠。找到定义后，再用编辑器跳转“查找引用”。
+
+### 不先读实验性模块
+
+第一次阅读时跳过：
+
+```text
+packages/durable
+packages/chord
+apps/p2
+apps/p4
+packages/env
+```
+
+它们是高级案例，不是理解主链路的前置条件。
+
+## 全局分层
+
+```mermaid
+flowchart TD
+    Main["coding-agent/main.ts<br/>CLI 入口"] --> Runtime["agent-session-runtime.ts<br/>运行时装配"]
+    Runtime --> Session["agent-session.ts<br/>产品编排"]
+    Session --> Agent["agent/agent.ts<br/>Agent 状态"]
+    Agent --> Loop["agent/agent-loop.ts<br/>循环与事件"]
+    Loop --> AI["ai/models.ts<br/>Provider 流式请求"]
+    Session --> Store["session-manager.ts<br/>JSONL 持久化"]
+    Session --> Tools["core/tools/<br/>内置工具"]
+    Session --> Ext["core/extensions/<br/>扩展"]
+    Session --> Modes["modes/<br/>TUI / print / json / rpc"]
+    Modes --> TUI["tui/<br/>终端渲染"]
+```
+
+这张图是阅读顺序，不是运行时依赖的全部。`coding-agent` 依赖 `agent`、`ai`、`tui`、`mcp` 等包，但阅读时可以从产品入口向下跟。
+
+## 第一站：CLI 入口
+
+文件：
+
+```text
+packages/coding-agent/src/main.ts
+```
+
+重点找：
+
+- 参数解析。
+- `resolveAppMode()`。
+- `@file` 参数处理。
+- auth 子命令。
+- project trust。
+- session 创建、打开、fork。
+- `createAgentSessionRuntime()`。
+- `InteractiveMode`、`runPrintMode`、`runRpcMode`。
+
+阅读问题：
+
+1. 什么情况下进入 print，而不是 TUI？
+2. stdin 不是 TTY 时发生什么？
+3. `--resume`、`--continue`、`--session` 有什么区别？
+4. 项目扩展在什么条件下加载？
+
+不要在这里陷入每个 CLI 选项。先抓住“解析参数 -> 创建 runtime -> 选择模式”三步。
+
+## 第二站：运行时装配
+
+文件：
+
+```text
+packages/coding-agent/src/core/agent-session-runtime.ts
+packages/coding-agent/src/core/agent-session-services.ts
+packages/coding-agent/src/core/sdk.ts
+```
+
+重点：
+
+- Session、Settings、模型、工具、扩展、资源如何组合。
+- `createAgentSessionRuntime()` 返回什么。
+- SDK 的 `createAgentSession()` 与 CLI 共用哪些服务。
+- 默认工具、默认模型、资源发现从哪里来。
+
+阅读时可以画一张依赖表：
+
+| 服务 | 作用 |
+|---|---|
+| `SessionManager` | 读写 Session |
+| `SettingsManager` | 用户/项目设置 |
+| `ModelRegistry` | 模型与认证 |
+| tool registry | 工具注册与激活 |
+| extension runner | 扩展生命周期 |
+| resource loader | Skill、prompt、theme |
+
+## 第三站：产品编排层
+
+文件：
+
+```text
+packages/coding-agent/src/core/agent-session.ts
+```
+
+这是最值得精读的文件之一。重点方法：
+
+```text
+prompt()
+steer()
+followUp()
+abort()
+dispose()
+_startRun()
+_prepareRun()
+```
+
+`prompt()` 的大致顺序：
+
+```mermaid
+flowchart TD
+    Input["用户输入"] --> ExtCmd{"扩展命令?"}
+    ExtCmd -->|是| Handler["command handler"]
+    ExtCmd -->|否| Hooks["input 扩展钩子"]
+    Hooks --> Skill["Skill 命令展开"]
+    Skill --> Template["Prompt Template 展开"]
+    Template --> Idle{"空闲?"}
+    Idle -->|是| Auth["校验 model / auth"]
+    Idle -->|否| Stream["要求 steer / followUp"]
+    Auth --> Start["_startRun()"]
+    Stream --> Start
+    Start --> Before["before_agent_start"]
+    Before --> Messages["组装 user / custom 消息"]
+    Messages --> Prompt["agent.prompt()"]
+    Prompt --> Post["retry / compaction / queue"]
+    Post --> Settle["agent_settled"]
+```
+
+阅读问题：
+
+1. 同一 tick 内两个 `prompt()` 为什么不能同时启动？
+2. streaming 时为什么必须指定 `steer` 或 `followUp`？
+3. `agent_end` 之后的 retry、compaction 在哪里调度？
+4. `dispose()` 释放了哪些资源？
+
+## 第四站：低层 Agent
+
+文件：
+
+```text
+packages/agent/src/agent.ts
+packages/agent/src/agent-loop.ts
+packages/agent/src/types.ts
+```
+
+先读 `Agent` 的状态：
+
+- `messages`
+- `tools`
+- `systemPrompt`
+- `model`
+- `streamFn`
+
+再读 `agentLoop()`：
+
+```mermaid
+flowchart TD
+    Start["agent_start"] --> Turn["turn_start"]
+    Turn --> Transform["transformContext"]
+    Transform --> Convert["convertToLlm"]
+    Convert --> Stream["provider stream"]
+    Stream --> Assistant["assistant message"]
+    Assistant --> Tools["tool execution"]
+    Tools --> Result["tool result"]
+    Result --> TurnEnd["turn_end"]
+    TurnEnd --> More{"下一 turn?"}
+    More -->|是| Turn
+    More -->|否| End["agent_end"]
+```
+
+重点理解：
+
+- `AgentMessage` 与 LLM `Message` 不是同一类型。
+- `convertToLlm()` 过滤 UI-only 消息。
+- `transformContext()` 可选，用于裁剪或注入。
+- `prepareRequest()` 每次 Provider 请求前运行。
+- `finishTurn()` 决定是否结束、继续或保持正常调度。
+
+## 第五站：Provider
+
+文件：
+
+```text
+packages/ai/src/types.ts
+packages/ai/src/models.ts
+packages/ai/src/providers/
+```
+
+重点：
+
+- `Message` 的四种角色。
+- `AssistantMessage` 的 `content`、`stopReason`、`usage`。
+- `stream()` 返回什么事件。
+- `Models` 如何选择 Provider、解析认证。
+- `streamSimple()` 与 `stream()` 的区别。
+
+阅读时不要一开始读所有 Provider 适配器。先选一个你熟悉的 API，例如 Anthropic 或 OpenAI，跟一条请求和一条流式响应。
+
+## 第六站：Session 持久化
+
+文件：
+
+```text
+packages/coding-agent/src/core/session-manager.ts
+```
+
+重点：
+
+- `CURRENT_SESSION_VERSION`
+- header 与 entry 类型
+- `appendEntry()` / `appendMessage()`
+- `getBranch()`
+- `branch()` / `resetLeaf()`
+- `buildSessionProjection()`
+- `createBranchedSession()`
+
+阅读顺序：
+
+1. 先读类型定义。
+2. 再读 `getBranch()` 如何从 leaf 回溯。
+3. 再读 projection 如何过滤和转换 entry。
+4. 最后读写文件和加载文件。
+
+```mermaid
+flowchart LR
+    File["Session JSONL"] --> Load["loadEntriesFromFile"]
+    Load --> Map["byId / leafId"]
+    Map --> Branch["getBranch(leaf)"]
+    Branch --> Projection["buildSessionProjection"]
+    Projection --> Context["AgentSession 上下文"]
+```
+
+## 第七站：工具
+
+目录：
+
+```text
+packages/coding-agent/src/core/tools/
+```
+
+先读：
+
+```text
+read
+bash
+edit
+write
+```
+
+再看可选工具：
+
+```text
+grep
+find
+ls
+powershell
+```
+
+每个工具都关注：
+
+- `parameters` schema。
+- `execute()` 的输入和 `AbortSignal`。
+- 返回的 `content` / `details` / `isError`。
+- 路径解析和输出限制。
+- 渲染函数是否与执行逻辑分离。
+
+工具执行管线在：
+
+```text
+packages/agent/src/agent-loop.ts
+```
+
+重点看并行 preflight、`tool_execution_start`、`tool_execution_end`、`beforeToolCall`、`afterToolCall`。
+
+## 第八站：扩展
+
+目录：
+
+```text
+packages/coding-agent/src/core/extensions/
+```
+
+重点：
+
+- `types.ts`：API 和事件类型。
+- `loader.ts`：如何加载 TypeScript。
+- `runner.ts`：事件如何分发给扩展。
+- `index.ts`：导出边界。
+
+先读类型，再看 runner。不要从 loader 的 jiti 细节开始。
+
+## 第九站：MCP 与 Codemode
+
+MCP：
+
+```text
+packages/mcp/src/
+packages/coding-agent/src/extensions/mcp/
+```
+
+先读 `client.ts` 的 `connect()`、`listTools()`、`callTool()`，再读 `naming.ts`、`input-schema.ts`、`output-limit.ts`。
+
+Codemode：
+
+```text
+packages/codemode/src/
+packages/coding-agent/src/extensions/codemode/
+```
+
+先理解沙箱边界，再看工具如何暴露给脚本。
+
+## 第十站：界面与协议
+
+TUI：
+
+```text
+packages/tui/src/tui.ts
+packages/tui/src/components/
+```
+
+先理解：
+
+```text
+Component.render(width) -> string[]
+```
+
+以及差分渲染。不要一开始读所有终端转义序列。
+
+RPC：
+
+```text
+packages/coding-agent/src/modes/rpc/rpc-mode.ts
+packages/coding-agent/src/modes/rpc/rpc-client.ts
+```
+
+重点：
+
+- stdin 命令。
+- stdout response / event。
+- `id` 关联。
+- `agent_settled`。
+- stdout 只写协议。
+
+## 一次请求的跨包调用链
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant M as main.ts
+    participant S as AgentSession
+    participant A as Agent
+    participant L as agentLoop
+    participant P as Provider
+    participant T as Tool
+    participant D as SessionManager
+    U->>M: 输入 / CLI 参数
+    M->>S: create runtime + prompt
+    S->>D: 读取 branch / 追加 entry
+    S->>A: agent.prompt(messages)
+    A->>L: agentLoop()
+    L->>P: stream(request)
+    P-->>L: text / toolCall
+    L->>T: execute(toolCall)
+    T-->>L: toolResult
+    L->>D: 保存消息
+    L-->>A: agent_end
+    A-->>S: events
+    S-->>M: events / settled
+    M-->>U: TUI / JSON / RPC
+```
+
+这张图是阅读主线的骨架。每读到一个新模块，先问它在图中的位置。
+
+## 按问题定位
+
+```mermaid
+flowchart TD
+    Q["我有一个问题"] --> Kind{"哪类?"}
+    Kind -->|启动/模式| Main["main.ts"]
+    Kind -->|模型/认证| AI["ai/models.ts + providers"]
+    Kind -->|循环/工具| Loop["agent/agent-loop.ts"]
+    Kind -->|Session/恢复| Store["session-manager.ts"]
+    Kind -->|产品行为/队列| Session["agent-session.ts"]
+    Kind -->|扩展| Ext["core/extensions/"]
+    Kind -->|MCP| MCP["mcp/ + extensions/mcp/"]
+    Kind -->|终端渲染| TUI["tui/"]
+    Kind -->|RPC/SDK| Mode["modes/rpc/ + core/sdk.ts"]
+```
+
+## 建议阅读节奏
+
+第一遍：
+
+```mermaid
+flowchart LR
+    Main["main.ts"] --> Session["agent-session.ts<br/>prompt / _startRun"]
+    Session --> Loop["agent-loop.ts"]
+    Loop --> Manager["session-manager.ts<br/>getBranch / projection"]
+```
+
+第二遍：
+
+```mermaid
+flowchart LR
+    Tools["tools/"] --> Extensions["extensions/"]
+    Extensions --> MCP["mcp/"]
+    MCP --> Codemode["codemode/"]
+```
+
+第三遍：
+
+```mermaid
+flowchart LR
+    TUI["tui/"] --> RPC["rpc/"]
+    RPC --> Advanced["durable / chord / p4（选读）"]
+```
+
+每遍只回答一个问题，不要试图一次读完全部。
+
+## 练习
+
+### 练习一：画自己的调用链
+
+从 `main.ts` 开始，找到一次 interactive prompt 经过的 8 个关键函数，画成时序图。不要抄本章，自己从源码找。
+
+### 练习二：跟一个工具
+
+选 `read` 工具，回答：
+
+1. 参数如何校验？
+2. 路径如何解析？
+3. `AbortSignal` 传到哪里？
+4. 结果如何进入 Session？
+5. 渲染函数在哪里？
+
+### 练习三：跟一次 compaction
+
+从 `agent_end` 后的自动 compaction 开始，找到：
+
+1. 触发条件。
+2. 摘要如何生成。
+3. `compaction` entry 如何写入。
+4. 下一次请求如何跳过旧消息。
+
+## 自测
+
+1. 为什么先读类型定义？
+2. `agent-session.ts` 和 `agent-loop.ts` 的职责边界是什么？
+3. Session 的 `leafId` 在恢复中起什么作用？
+4. 为什么不要从 TUI 或 Chord 开始读？
+5. RPC 与 SDK 共用哪些核心对象？
+
+## 下一章
+
+下一章是分级练习册，把全书概念变成可验收的任务。

@@ -1,0 +1,350 @@
+# 第 27 章 HTTP、JSON API 与 SSE
+
+## 本章目标
+
+用 Node 内置 `http` 模块实现 JSON API、请求体读取、错误响应和 Server-Sent Events。理解请求/响应生命周期后，全栈章节会把它扩展成带认证和 Agent 流式输出的服务。
+
+## 最小服务器
+
+```js
+import { createServer } from "node:http";
+
+const server = createServer((request, response) => {
+  response.writeHead(200, {
+    "content-type": "text/plain; charset=utf-8",
+  });
+  response.end("hello\n");
+});
+
+server.listen(3000, "127.0.0.1", () => {
+  console.log("http://127.0.0.1:3000");
+});
+```
+
+请求对象是 `IncomingMessage`，响应对象是 `ServerResponse`。一次请求必须最终调用 `response.end()`。
+
+## 路由
+
+```js
+import { createServer } from "node:http";
+
+const server = createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://localhost");
+
+  if (request.method === "GET" && url.pathname === "/health") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  response.writeHead(404, { "content-type": "application/json" });
+  response.end(JSON.stringify({ error: "not_found" }));
+});
+
+server.listen(3000);
+```
+
+`request.url` 只包含路径和查询字符串，不包含主机名。构造 `URL` 时需要一个 base，这里只是为了让解析成功。
+
+## 读取 JSON 请求体
+
+```js
+async function readJsonBody(request, maxBytes = 1024 * 1024) {
+  const chunks = [];
+  let size = 0;
+
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      throw new Error("请求体过大");
+    }
+    chunks.push(chunk);
+  }
+
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return {};
+  return JSON.parse(text);
+}
+```
+
+必须设置大小限制。恶意客户端可以持续发送数据，使内存耗尽。
+
+解析 JSON 后仍然不能信任字段。需要检查：
+
+```js
+function parsePrompt(value) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error("message 必须是非空字符串");
+  }
+  return value;
+}
+```
+
+## JSON 响应
+
+```js
+function sendJson(response, status, data) {
+  const body = JSON.stringify(data);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+  });
+  response.end(body);
+}
+```
+
+设置 `content-length` 不是强制要求，但可以让客户端知道完整大小。流式响应不能提前知道长度，使用 chunked 或显式流式编码。
+
+## 统一错误处理
+
+```js
+try {
+  const body = await readJsonBody(request);
+  const message = parsePrompt(body.message);
+  sendJson(response, 200, { message });
+} catch (error) {
+  const message = error instanceof Error ? error.message : "unknown error";
+  sendJson(response, 400, { error: "bad_request", message });
+}
+```
+
+不要把内部堆栈、API key、文件路径直接返回给客户端。服务端日志可以记录更多细节，但要避免把秘密写入日志。
+
+## HTTP 状态码
+
+常用：
+
+- `200 OK`：成功。
+- `201 Created`：创建成功。
+- `204 No Content`：成功但没有响应体。
+- `400 Bad Request`：请求格式或字段错误。
+- `401 Unauthorized`：未认证。
+- `403 Forbidden`：已认证但无权限。
+- `404 Not Found`：资源不存在。
+- `409 Conflict`：状态冲突。
+- `413 Payload Too Large`：请求体过大。
+- `429 Too Many Requests`：限流。
+- `500 Internal Server Error`：服务端错误。
+- `503 Service Unavailable`：暂时不可用。
+
+状态码是协议的一部分，不要所有失败都返回 `200`。
+
+## 关闭服务器
+
+```js
+const server = createServer(handler);
+
+process.on("SIGTERM", () => {
+  server.close((error) => {
+    if (error) {
+      console.error(error);
+      process.exitCode = 1;
+    }
+  });
+});
+```
+
+`server.close()` 停止接收新连接，并等待已有连接结束。长期连接、SSE 或 WebSocket 需要主动关闭，否则进程可能一直不退出。
+
+## Server-Sent Events
+
+SSE 是服务器到一个方向的事件流，基于普通 HTTP：
+
+```text
+event: text
+data: {"delta":"hello"}
+
+event: done
+data: {"ok":true}
+
+```
+
+每个事件以空行结束。响应的 content type 是：
+
+```text
+text/event-stream
+```
+
+最小实现：
+
+```js
+import { createServer } from "node:http";
+
+const server = createServer((request, response) => {
+  if (request.url !== "/events") {
+    response.writeHead(404).end();
+    return;
+  }
+
+  response.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+  });
+
+  const timer = setInterval(() => {
+    response.write(`event: tick\n`);
+    response.write(`data: ${JSON.stringify({ now: Date.now() })}\n\n`);
+  }, 1000);
+
+  request.on("close", () => {
+    clearInterval(timer);
+  });
+});
+
+server.listen(3000);
+```
+
+必须监听客户端断开并清理定时器。否则每个断开的连接都会留下一个定时器。
+
+## SSE 字段
+
+```text
+event: message
+id: 42
+retry: 3000
+data: first line
+data: second line
+
+```
+
+- `event`：事件名。
+- `id`：客户端重连时可携带的标识。
+- `retry`：建议重连间隔。
+- `data`：数据行；多行会合并并保留换行。
+
+发送 JSON 时先 `JSON.stringify`，再按行处理换行。不要让未转义的用户输入插入 `\n\n`，否则会伪造事件边界。
+
+## 客户端读取 SSE
+
+浏览器有 `EventSource`。Node 可以用 `fetch` 读取流：
+
+```js
+const response = await fetch("http://127.0.0.1:3000/events");
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+let buffer = "";
+
+while (true) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buffer += decoder.decode(value, { stream: true });
+
+  let boundary = buffer.indexOf("\n\n");
+  while (boundary !== -1) {
+    const event = buffer.slice(0, boundary);
+    buffer = buffer.slice(boundary + 2);
+    console.log(event);
+    boundary = buffer.indexOf("\n\n");
+  }
+}
+```
+
+这只是简化客户端，真实实现要处理 CRLF、`id`、重连、心跳和事件缓冲。Node 内置 `EventSource` 在较新版本可用，使用前检查目标版本。
+
+## SSE 与 Agent 流
+
+Typical Agent web flow:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant H as HTTP Server
+    participant A as Agent Run
+    B->>H: POST /api/runs
+    H->>A: 创建 run
+    H-->>B: 202 + runId
+    B->>H: GET /api/runs/:id/events
+    H-->>B: SSE 连接建立
+    loop Agent 产生事件
+        A-->>H: text_delta / tool_start / tool_end
+        H-->>B: data: {...}
+    end
+    A-->>H: done
+    H-->>B: data: {"type":"done"}
+```
+
+服务端把 Agent 事件转换成稳定的前端事件：
+
+```json
+{"type":"text_delta","delta":"hello"}
+{"type":"tool_start","name":"read"}
+{"type":"tool_end","name":"read","isError":false}
+{"type":"done"}
+```
+
+不要让浏览器直接依赖所有内部事件。定义一个较小的协议，服务端负责过滤和脱敏。
+
+## 超时与心跳
+
+代理和浏览器可能关闭长时间无数据的连接。可以定期发送注释心跳：
+
+```js
+response.write(": keepalive\n\n");
+```
+
+以冒号开头的行是注释。心跳不能替代真正的任务事件，它只维持连接。
+
+## 实验：带 JSON API 和 SSE 的服务
+
+写一个文件 `/tmp/http-demo.mjs`：
+
+```js
+import { createServer } from "node:http";
+
+const server = createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://localhost");
+
+  if (request.method === "GET" && url.pathname === "/health") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/events") {
+    response.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+    });
+
+    let count = 0;
+    const timer = setInterval(() => {
+      count += 1;
+      response.write(`event: count\ndata: ${count}\n\n`);
+      if (count === 3) {
+        clearInterval(timer);
+        response.end();
+      }
+    }, 500);
+
+    request.on("close", () => clearInterval(timer));
+    return;
+  }
+
+  response.writeHead(404).end();
+});
+
+server.listen(3000, "127.0.0.1");
+```
+
+运行：
+
+```bash
+node /tmp/http-demo.mjs
+curl -i http://127.0.0.1:3000/health
+curl -N http://127.0.0.1:3000/events
+```
+
+## 自测
+
+1. 服务器为什么必须限制请求体大小？
+2. `request.url` 为什么不能直接用于构造完整 URL？
+3. SSE 事件之间如何分隔？
+4. 客户端断开后，服务端需要清理什么？
+5. 为什么不应把内部 Agent 事件原样暴露给浏览器？
+
+## 在 Pi 中继续观察
+
+Pi 本身主要不是 HTTP 服务，但 `packages/chord/src/node/http/` 和 `apps/p4` 提供了 HTTP 与流式界面案例。RPC 的 JSONL 流与 SSE 有相似问题：帧边界、背压、错误和关闭。
+
+下一章：[第 28 章 AbortSignal 与资源释放](28-node-abort-signals.md)。

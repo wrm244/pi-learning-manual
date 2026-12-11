@@ -1,0 +1,285 @@
+# 第 14 章 ES Modules 模块系统
+
+## 本章目标
+
+理解 ES Module 的导入导出、模块缓存、文件扩展名、顶层 `await`、循环依赖和包入口。Pi 是 `"type": "module"` 的 monorepo，读不懂模块关系就无法追踪调用链。
+
+## 从两个文件开始
+
+创建目录 `/tmp/pi-modules`：
+
+```text
+/tmp/pi-modules/
+├── package.json
+├── math.js
+└── main.js
+```
+
+`package.json`：
+
+```json
+{
+  "type": "module"
+}
+```
+
+`math.js`：
+
+```js
+export const PI = 3.14159;
+
+export function add(a, b) {
+  return a + b;
+}
+
+export default function multiply(a, b) {
+  return a * b;
+}
+```
+
+`main.js`：
+
+```js
+import multiply, { PI, add } from "./math.js";
+
+console.log(add(1, 2));
+console.log(multiply(2, 3));
+console.log(PI);
+```
+
+运行：
+
+```bash
+node main.js
+```
+
+关键点：
+
+- `import` 路径必须带 `./` 或 `../`。
+- 需要文件扩展名 `.js`。
+- default 导出和 named 导出可以同时使用。
+
+## 命名导出与默认导出
+
+命名导出：
+
+```js
+export const name = "pi";
+export function run() {}
+```
+
+导入：
+
+```js
+import { name, run } from "./module.js";
+```
+
+默认导出：
+
+```js
+export default function extension(pi) {}
+```
+
+导入：
+
+```js
+import extension from "./extension.js";
+```
+
+Pi 扩展文件使用默认导出：
+
+```ts
+export default function (pi: ExtensionAPI) {
+  // 注册扩展
+}
+```
+
+加载器读取默认导出并调用它。没有默认导出，扩展不会按预期初始化。
+
+## 重命名与命名空间
+
+```js
+import { add as sum } from "./math.js";
+import * as math from "./math.js";
+
+console.log(sum(1, 2));
+console.log(math.PI);
+```
+
+命名空间对象适合一次性访问多个导出，但具体使用哪个函数不够直观。大型项目中通常优先命名导入。
+
+## 只导入类型
+
+TypeScript 中：
+
+```ts
+import type { AgentEvent } from "./types.ts";
+```
+
+`import type` 在编译后被移除，不产生运行时导入。仓库要求顶层导入，不使用动态类型导入。
+
+有些项目写成：
+
+```ts
+import { type AgentEvent, agentLoop } from "./agent-loop.ts";
+```
+
+`type` 修饰符只作用于该名字。
+
+## 导入是只读绑定
+
+```js
+import { count } from "./state.js";
+count = 10; // 语法错误
+```
+
+导入的值不能被当前模块重新赋值。对象内容仍可能被修改，但这不是好的共享状态设计。
+
+## 模块只执行一次
+
+无论多少文件导入同一个模块，模块体只执行一次，结果被缓存：
+
+```js
+// counter.js
+console.log("loaded");
+export let count = 0;
+```
+
+多个导入者都只看到一次 `loaded`。这也是为什么模块级状态会在整个进程内共享。
+
+模块级可变状态要谨慎使用。Pi 的很多状态放在 Agent、Session 或显式配置对象中，而不是散落在模块全局变量里。
+
+## 顶层 `await`
+
+ESM 支持模块顶层使用 `await`：
+
+```js
+const response = await fetch("http://localhost:3000/health");
+export const healthy = response.ok;
+```
+
+导入这个模块的模块会等待它完成。顶层 `await` 会改变加载时序，可能拖慢启动或造成循环依赖死锁。
+
+在库代码中，优先把异步初始化封装成显式函数：
+
+```js
+export async function createService() {
+  const response = await fetch("http://localhost:3000/health");
+  return { healthy: response.ok };
+}
+```
+
+调用者能清楚看到初始化成本。
+
+## 循环依赖
+
+假设 `a.js` 导入 `b.js`，`b.js` 又导入 `a.js`：
+
+```js
+// a.js
+import { b } from "./b.js";
+export const a = "a";
+console.log("a sees", b);
+
+// b.js
+import { a } from "./a.js";
+export const b = "b";
+console.log("b sees", a);
+```
+
+ESM 会建立模块图，绑定在模块执行前创建，但读取时可能仍是未初始化状态。结果可能是 `undefined` 或暂时性死区错误。
+
+避免循环依赖的方法：
+
+- 把共享类型移到独立 `types.ts`。
+- 把共享常量移到独立模块。
+- 用依赖注入代替互相导入。
+- 只依赖单向分层：底层不导入上层。
+
+## 文件扩展名与 Node 的类型剥离
+
+在现代 Node 中，可以直接运行带类型标注的 `.ts` 文件，前提是语法可被“剥离”，不需要真正的编译。仓库要求使用可擦除语法：
+
+- 不用 `enum`。
+- 不用参数属性。
+- 不用 `namespace`。
+- 不用 `import =` / `export =`。
+
+源码中的导入经常写成：
+
+```ts
+import { agentLoop } from "./agent-loop.ts";
+```
+
+保留 `.ts` 扩展名是为了 Node 能直接解析文件。不要随意改成无扩展名导入。
+
+## `package.json` 的模块入口
+
+一个包通常有：
+
+```json
+{
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
+```
+
+调用者 `import { x } from "@scope/pkg"` 时，Node 根据 `exports` 解析入口。
+
+仓库内部常用源码路径直接导入，测试或发布时可能改用构建产物。遇到“源码能找到但运行时找不到”的问题，先检查 `exports` 和 `dist`。
+
+## workspace 导入
+
+monorepo 中常见：
+
+```ts
+import { Type } from "@earendil-works/pi-schema";
+```
+
+这不是从网络下载，而是 npm workspace 在 `node_modules` 中建立的链接。包名解析到同仓库的 `packages/schema`。
+
+如果新包没有正确声明依赖，类型检查或运行时会失败。依赖关系要写进对应 `package.json`，不能靠“根目录碰巧装了”。
+
+## 动态导入
+
+```js
+const module = await import("./plugin.js");
+```
+
+动态导入适合按需加载和插件。仓库规则对源码有额外限制：不使用内联动态导入来导入类型。学习时先掌握静态导入，遇到动态导入再单独分析。
+
+## 模块与脚本
+
+ESM 模块有自己的作用域，顶层 `this` 是 `undefined`。传统脚本的顶层 `this` 在浏览器中是 `window`。
+
+不要在 ESM 中期待 `__dirname` 和 `__filename`，它们不是标准 ESM 变量。Node 中用：
+
+```js
+import { fileURLToPath } from "node:url";
+import { dirname } from "node:path";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+```
+
+Pi 的 `coding-agent` 更推荐通过 `src/config.ts` 中的辅助函数定位资源，避免直接依赖 `__dirname`，以兼容源码、npm 安装和独立二进制。
+
+## 自测
+
+1. 命名导出和默认导出有什么区别？
+2. 为什么相对导入要写 `./` 和文件扩展名？
+3. 模块被多个文件导入时会执行几次？
+4. 顶层 `await` 有什么风险？
+5. 循环依赖为什么可能读到未初始化值？
+6. `import type` 与普通 `import` 有什么区别？
+
+## 下一章
+
+[第 15 章 Promise 与异步组合](15-js-promises.md) 会把异步操作从“回调地狱”讲到可组合、可取消的 Promise。

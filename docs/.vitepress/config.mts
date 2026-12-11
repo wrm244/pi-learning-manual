@@ -1,0 +1,234 @@
+import { defineConfig } from "vitepress";
+import { withMermaid } from "vitepress-plugin-mermaid";
+
+const guide = (file: string) => `/guide/${file}`;
+
+export default withMermaid(
+  defineConfig({
+    lang: "zh-CN",
+    title: "Pi 学习手册",
+    description: "从 JavaScript 小白到 Agent 开发者的系统学习手册",
+    base: "/pi-learning-manual/",
+    cleanUrls: true,
+    lastUpdated: true,
+    head: [
+      ["link", { rel: "icon", href: "/pi-learning-manual/pi-mark.svg" }],
+      ["meta", { name: "theme-color", content: "#6366f1" }],
+      ["meta", { name: "color-scheme", content: "light dark" }],
+      ["meta", { property: "og:type", content: "website" }],
+      ["meta", { property: "og:title", content: "Pi 学习手册" }],
+      [
+        "meta",
+        {
+          property: "og:description",
+          content: "从 JavaScript、Node.js 到 Agent 运行时与全栈实战"
+        }
+      ]
+    ],
+    markdown: {
+      lineNumbers: true
+    },
+    themeConfig: {
+      logo: "/pi-mark.svg",
+      siteTitle: "Pi 学习手册",
+      nav: [
+        { text: "开始", link: guide("00-roadmap") },
+        { text: "源码地图", link: guide("86-source-reading-map") },
+        { text: "练习", link: guide("87-exercises") },
+        { text: "术语", link: guide("90-glossary") }
+      ],
+      sidebar: [
+        {
+          text: "开始",
+          items: [
+            { text: "手册首页", link: "/" },
+            { text: "学习路线", link: guide("00-roadmap") },
+            { text: "仓库地图", link: guide("01-project-map") },
+            { text: "开发环境", link: guide("02-dev-environment") },
+            { text: "终端与读代码", link: guide("03-terminal-and-reading-code") },
+            { text: "第一次写 JavaScript", link: guide("04-js-first-steps") }
+          ]
+        },
+        {
+          text: "JavaScript 基础",
+          collapsed: false,
+          items: [
+            { text: "10 运行模型", link: guide("10-js-runtime") },
+            { text: "11 值、对象与 JSON", link: guide("11-js-values-json") },
+            { text: "12 函数与闭包", link: guide("12-js-functions-closures") },
+            { text: "13 常用语法", link: guide("13-js-syntax-destructuring") },
+            { text: "14 ES Modules", link: guide("14-js-modules") },
+            { text: "15 Promise", link: guide("15-js-promises") },
+            { text: "16 async/await", link: guide("16-js-async-await") },
+            { text: "17 错误与类型", link: guide("17-js-errors-types") },
+            { text: "18 类与 this", link: guide("18-js-classes-this") },
+            { text: "19 TypeScript", link: guide("19-ts-for-js") }
+          ]
+        },
+        {
+          text: "Node.js 基础",
+          collapsed: false,
+          items: [
+            { text: "20 进程与事件循环", link: guide("20-node-process-event-loop") },
+            { text: "21 argv、env 与 cwd", link: guide("21-node-argv-env-cwd") },
+            { text: "22 文件系统", link: guide("22-node-fs") },
+            { text: "23 path 与 URL", link: guide("23-node-path-url") },
+            { text: "24 Buffer", link: guide("24-node-buffer") },
+            { text: "25 Stream 与 JSONL", link: guide("25-node-streams-jsonl") },
+            { text: "26 子进程", link: guide("26-node-child-process") },
+            { text: "27 HTTP 与 SSE", link: guide("27-node-http-sse") },
+            { text: "28 AbortSignal", link: guide("28-node-abort-signals") },
+            { text: "29 调试与性能", link: guide("29-node-debug-performance") }
+          ]
+        },
+        {
+          text: "工程化",
+          collapsed: true,
+          items: [
+            { text: "30 npm workspaces", link: guide("30-npm-workspaces") },
+            { text: "31 TypeScript 项目", link: guide("31-typescript-project") },
+            { text: "32 测试", link: guide("32-testing") },
+            { text: "33 Monorepo 构建", link: guide("33-monorepo-build") },
+            { text: "34 安全与沙箱", link: guide("34-security-trust-sandbox") }
+          ]
+        },
+        {
+          text: "Agent 原理",
+          collapsed: false,
+          items: [
+            { text: "40 LLM 与消息", link: guide("40-llm-basics") },
+            { text: "41 Tool Calling", link: guide("41-tool-calling") },
+            { text: "42 流式响应", link: guide("42-streaming-events") },
+            { text: "43 Agent Loop", link: guide("43-agent-loop-trace") },
+            { text: "44 工具执行", link: guide("44-tool-execution") },
+            { text: "45 上下文组装", link: guide("45-context-assembly") },
+            { text: "46 Steering 与 settle", link: guide("46-steering-followup-settle") },
+            { text: "47 Session 树", link: guide("47-session-tree") },
+            { text: "48 Compaction", link: guide("48-compaction") },
+            { text: "49 重试与幂等", link: guide("49-retry-recovery") }
+          ]
+        },
+        {
+          text: "Pi 核心源码",
+          collapsed: true,
+          items: [
+            { text: "50 pi-ai", link: guide("50-pi-ai") },
+            { text: "51 pi-agent-core", link: guide("51-pi-agent-core") },
+            { text: "52 启动流程", link: guide("52-coding-agent-startup") },
+            { text: "53 SessionManager", link: guide("53-session-manager") },
+            { text: "54 AgentSession", link: guide("54-agent-session") },
+            { text: "55 Prompt 与 Skill", link: guide("55-system-prompt-skills") },
+            { text: "56 内置工具", link: guide("56-built-in-tools") },
+            { text: "57 扩展系统", link: guide("57-extensions") },
+            { text: "58 MCP", link: guide("58-mcp") },
+            { text: "59 Codemode", link: guide("59-codemode") },
+            { text: "60 TUI", link: guide("60-tui") },
+            { text: "61 RPC、JSON 与 SDK", link: guide("61-rpc-json-sdk") }
+          ]
+        },
+        {
+          text: "高级运行时",
+          collapsed: true,
+          items: [
+            { text: "62 Durable", link: guide("62-durable") },
+            { text: "63 Chord", link: guide("63-chord") },
+            { text: "64 p4", link: guide("64-p4") },
+            { text: "65 p2", link: guide("65-p2") },
+            { text: "66 Env", link: guide("66-env") },
+            { text: "67 Schema", link: guide("67-schema") },
+            { text: "68 Telemetry", link: guide("68-telemetry") }
+          ]
+        },
+        {
+          text: "Node 全栈",
+          collapsed: true,
+          items: [
+            { text: "70 HTTP 服务", link: guide("70-http-server") },
+            { text: "71 API 与认证", link: guide("71-http-api-auth") },
+            { text: "72 SSE 与 WebSocket", link: guide("72-sse-websocket") },
+            { text: "73 持久化", link: guide("73-persistence-sqlite-jsonl") },
+            { text: "74 Worker 与队列", link: guide("74-workers-queues") },
+            { text: "75 React UI", link: guide("75-react-ui") },
+            { text: "76 MCP Server", link: guide("76-mcp-server") },
+            { text: "77 部署与运维", link: guide("77-deploy-packaging") }
+          ]
+        },
+        {
+          text: "实战",
+          collapsed: false,
+          items: [
+            { text: "80 迷你 Agent", link: guide("80-mini-agent") },
+            { text: "81 自定义工具", link: guide("81-pi-custom-tool") },
+            { text: "82 写扩展", link: guide("82-pi-extension") },
+            { text: "83 MCP Bridge", link: guide("83-mcp-bridge") },
+            { text: "84 全栈 Agent", link: guide("84-fullstack-agent") },
+            { text: "85 调试排查", link: guide("85-debugging") },
+            { text: "86 源码阅读地图", link: guide("86-source-reading-map") },
+            { text: "87 分级练习", link: guide("87-exercises") }
+          ]
+        },
+        {
+          text: "附录",
+          collapsed: true,
+          items: [
+            { text: "90 术语表", link: guide("90-glossary") },
+            { text: "91 命令速查", link: guide("91-commands") },
+            { text: "92 常见问题", link: guide("92-faq") },
+            { text: "93 主题索引", link: guide("93-index") }
+          ]
+        }
+      ],
+      search: {
+        provider: "local",
+        options: {
+          translations: {
+            button: {
+              buttonText: "搜索",
+              buttonAriaLabel: "搜索文档"
+            },
+            modal: {
+              noResultsText: "没有找到结果",
+              resetButtonTitle: "清除查询",
+              footer: {
+                selectText: "选择",
+                navigateText: "切换",
+                closeText: "关闭"
+              }
+            }
+          }
+        }
+      },
+      outline: {
+        level: [2, 3],
+        label: "本页目录"
+      },
+      docFooter: {
+        prev: "上一章",
+        next: "下一章"
+      },
+      darkModeSwitchLabel: "主题",
+      sidebarMenuLabel: "目录",
+      returnToTopLabel: "回到顶部",
+      lastUpdated: {
+        text: "最后更新于",
+        formatOptions: { dateStyle: "medium", timeStyle: "short" }
+      },
+      footer: {
+        message: "基于 Pi 源码与公开文档整理",
+        copyright: "用于学习与工程参考"
+      }
+    },
+    mermaid: {
+      theme: "base",
+      themeVariables: {
+        primaryColor: "#eef2ff",
+        primaryTextColor: "#1e1b4b",
+        primaryBorderColor: "#818cf8",
+        lineColor: "#6366f1",
+        secondaryColor: "#fff7ed",
+        tertiaryColor: "#f8fafc",
+        fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
+      }
+    }
+  })
+);

@@ -1,0 +1,279 @@
+# 第 12 章 函数、作用域与闭包
+
+## 本章目标
+
+掌握函数是一等值、作用域链、闭包、回调和高阶函数。Pi 的扩展、事件订阅、工具执行和异步回调大量使用这些概念。
+
+## 函数声明与函数表达式
+
+```js
+function add(a, b) {
+  return a + b;
+}
+
+const subtract = function (a, b) {
+  return a - b;
+};
+
+const multiply = (a, b) => a * b;
+```
+
+函数声明会提升：
+
+```js
+console.log(add(1, 2)); // 3
+
+function add(a, b) {
+  return a + b;
+}
+```
+
+函数表达式和箭头函数不会以同样方式提升。不要在声明前调用它们。
+
+## 函数是一等值
+
+函数可以赋给变量、作为参数、作为返回值：
+
+```js
+function greet(name) {
+  return `Hello, ${name}`;
+}
+
+function run(fn, value) {
+  return fn(value);
+}
+
+console.log(run(greet, "Pi"));
+```
+
+Pi 的工具定义本质上是把函数放进对象：
+
+```js
+const tool = {
+  name: "echo",
+  async execute(id, params) {
+    return {
+      content: [{ type: "text", text: params.text }],
+      details: {},
+    };
+  },
+};
+```
+
+## 回调
+
+回调是“稍后调用的函数”：
+
+```js
+setTimeout(() => {
+  console.log("later");
+}, 100);
+```
+
+事件监听也是回调：
+
+```js
+session.subscribe((event) => {
+  if (event.type === "agent_end") {
+    console.log("run ended");
+  }
+});
+```
+
+回调的关键问题：
+
+- 它什么时候被调用？
+- 调用几次？
+- 是否异步？
+- 错误会传到哪里？
+- 谁负责取消订阅？
+
+读源码时看到 `onXxx`、`subscribe`、`handler`、`listener`，都要问这几个问题。
+
+## 作用域
+
+```js
+const globalValue = "global";
+
+function outer() {
+  const outerValue = "outer";
+
+  function inner() {
+    const innerValue = "inner";
+    console.log(globalValue, outerValue, innerValue);
+  }
+
+  inner();
+}
+
+outer();
+```
+
+内层函数可以访问外层变量，外层不能访问内层变量。查找变量时沿作用域链向外找。
+
+```mermaid
+flowchart TD
+    Inner["inner 函数作用域<br/>innerValue"] --> Outer["outer 函数作用域<br/>outerValue"]
+    Outer --> Global["全局作用域<br/>globalValue"]
+    Lookup["变量查找方向"] -.-> Inner
+```
+
+## 闭包
+
+闭包是函数与其词法环境的组合：
+
+```js
+function createCounter() {
+  let count = 0;
+
+  return function () {
+    count += 1;
+    return count;
+  };
+}
+
+const next = createCounter();
+console.log(next()); // 1
+console.log(next()); // 2
+```
+
+`createCounter` 已经返回，但返回的函数仍然记得 `count`。这就是闭包。
+
+闭包常用于：
+
+- 保存私有状态。
+- 绑定配置。
+- 事件处理器记住上下文。
+- 工厂函数创建相似对象。
+
+## 闭包捕获的是变量，不是快照
+
+```js
+function createFunctions() {
+  const result = [];
+  for (let i = 0; i < 3; i++) {
+    result.push(() => i);
+  }
+  return result;
+}
+
+console.log(createFunctions().map((fn) => fn())); // [0, 1, 2]
+```
+
+`let` 在每次循环创建新的绑定。如果把 `let` 改成 `var`，结果会变成 `[3, 3, 3]`，因为所有函数共享同一个变量。
+
+## 闭包与内存
+
+闭包会让被捕获的变量在函数存活期间保留：
+
+```js
+function attach(hugeData) {
+  window.addEventListener("click", () => {
+    console.log(hugeData.length);
+  });
+}
+```
+
+只要监听器不移除，`hugeData` 就可能一直占用内存。Agent 的事件订阅、工具回调和 Session 监听器同样需要取消。
+
+```js
+const unsubscribe = session.subscribe(handler);
+// 不再需要时
+unsubscribe();
+```
+
+## 高阶函数
+
+接收函数或返回函数的函数：
+
+```js
+function withLogging(fn) {
+  return async (...args) => {
+    console.log("before", args);
+    const result = await fn(...args);
+    console.log("after");
+    return result;
+  };
+}
+```
+
+这是中间件、装饰器和钩子的基础。Pi 的 `beforeToolCall`、`afterToolCall` 也是钩子函数。
+
+## 默认参数与剩余参数
+
+```js
+function createSession({ cwd = process.cwd(), tools = [] } = {}) {
+  return { cwd, tools };
+}
+
+function sum(...numbers) {
+  return numbers.reduce((total, value) => total + value, 0);
+}
+```
+
+默认参数只在参数为 `undefined` 时生效，`null` 不会触发默认值。
+
+## 纯函数与副作用
+
+纯函数：
+
+- 相同输入总是相同输出。
+- 不修改外部状态。
+- 不读文件、网络、时间等外部环境。
+
+```js
+function add(a, b) {
+  return a + b;
+}
+```
+
+有副作用的函数：
+
+```js
+function saveMessage(session, message) {
+  session.messages.push(message);
+  appendFileSync(session.file, JSON.stringify(message) + "\n");
+}
+```
+
+真实应用不可能全是纯函数，但把计算和副作用分开会让代码更容易测试。Agent Loop 中，纯逻辑与 I/O 通常分层：决策逻辑保持可预测，文件、网络和工具执行集中在边界。
+
+## 立即调用函数与模块初始化
+
+```js
+const config = (() => {
+  return { debug: false };
+})();
+```
+
+现代 ESM 中更常见的是直接写模块级初始化。不要在热路径中使用立即调用函数制造不必要的闭包。
+
+## 柯里化与部分应用
+
+```js
+function multiply(factor) {
+  return (value) => value * factor;
+}
+
+const double = multiply(2);
+console.log(double(10)); // 20
+```
+
+柯里化适合配置复用，但过度使用会让调用链难读。仓库风格更偏好明确参数，而不是炫技式函数组合。
+
+## 函数与 `this`
+
+普通函数的 `this` 取决于调用方式，箭头函数不绑定自己的 `this`。这部分在第 18 章详细讲。初学时先记住：回调中如果需要外层 `this`，箭头函数通常更安全。
+
+## 自测
+
+1. 函数声明和函数表达式在提升上有什么区别？
+2. 什么是闭包？举一个保存计数器的例子。
+3. 为什么闭包可能导致内存泄漏？
+4. `let` 和 `var` 在循环闭包中的行为为什么不同？
+5. 高阶函数和回调是什么关系？
+6. 为什么订阅事件后要保存取消函数？
+
+## 下一章
+
+[第 13 章 常用语法与数据处理](13-js-syntax-destructuring.md) 会把解构、展开、可选链和数组方法集中练一遍，这些语法在 Pi 源码中出现频率极高。

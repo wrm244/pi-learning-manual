@@ -1,0 +1,273 @@
+# 第 30 章 npm、package.json 与 workspaces
+
+## 本章目标
+
+读懂 Pi 根目录和每个包里的 `package.json`，理解 npm workspaces 如何把多个包放进同一个仓库，以及依赖、脚本、入口和版本之间的关系。
+
+## 为什么需要包管理
+
+一个 Node 项目通常不只有自己写的 `.js` 或 `.ts` 文件。它还会使用别人发布的库，例如：
+
+- 终端颜色和布局。
+- HTTP 客户端。
+- 参数解析。
+- 测试框架。
+
+`package.json` 是项目的清单。它记录项目名称、版本、入口、脚本和依赖。npm 读取清单，把依赖安装到 `node_modules`。
+
+Pi 不是单包项目，而是 **monorepo**：同一个 Git 仓库里放多个 npm 包。
+
+## 根 package.json
+
+查看根清单：
+
+```bash
+cat package.json
+```
+
+关键字段：
+
+```json
+{
+  "name": "pi-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}
+```
+
+含义：
+
+- `private: true`：根项目不发布到 npm。
+- `type: "module"`：根目录下的 `.js` 默认按 ES Module 解释。
+- `workspaces`：`packages/*` 和 `apps/*` 下的目录也是 npm 包。
+- `engines.node`：项目要求 Node 22.19.0 或更新版本。
+
+根目录的 `package-lock.json` 记录整棵依赖树。只要清单和锁文件一致，安装结果应可复现。
+
+## workspace 包
+
+每个 workspace 都有自己的 `package.json`：
+
+```text
+packages/ai/package.json
+packages/agent/package.json
+packages/coding-agent/package.json
+packages/tui/package.json
+```
+
+例如 `packages/agent/package.json` 中有：
+
+```json
+{
+  "name": "@earendil-works/pi-agent-core",
+  "version": "1.9.1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-schema": "1.9.1"
+  }
+}
+```
+
+`name` 是导入时使用的包名：
+
+```ts
+import { Agent } from "@earendil-works/pi-agent-core";
+```
+
+`version` 是包版本。Pi 的 workspace 包使用完全相同的版本，并通过精确版本互相依赖，而不是 `^1.9.1` 这样的范围。
+
+## 精确版本与 semver
+
+常见 semver 写法：
+
+```text
+1.9.1     精确版本
+^1.9.1    允许 1.x，不跨 major
+~1.9.1    允许 1.9.x
+*         任意版本
+```
+
+普通应用可以接受一定范围。Pi 的仓库规则要求直接 registry 依赖和内部 workspace 依赖固定到精确版本。这样 CI、发布包和开发环境拿到同一份代码，避免“今天安装是 1.9.1，明天变成 1.9.2”的漂移。
+
+安装依赖时仓库要求：
+
+```bash
+npm install --ignore-scripts
+```
+
+`--ignore-scripts` 禁止包的安装生命周期脚本自动运行。安装依赖等同于执行第三方代码，尤其是 postinstall 脚本。需要运行脚本时必须单独审查，不应默认允许。
+
+## workspaces 如何链接
+
+根目录执行：
+
+```bash
+npm install --ignore-scripts
+```
+
+npm 会：
+
+1. 读取根 `workspaces`。
+2. 找到每个子包的 `package.json`。
+3. 把子包链接到根 `node_modules`。
+4. 安装外部依赖。
+5. 生成或更新锁文件。
+
+因此 `packages/coding-agent` 导入 `@earendil-works/pi-agent-core` 时，不需要先从 npm 下载发布版；npm 会把本地 workspace 链接进去。
+
+仓库仍会把内部依赖写成具体版本。这是发布和构建契约，不代表开发时一定从 registry 下载。
+
+## scripts
+
+`scripts` 是命令别名：
+
+```json
+{
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest --run"
+  }
+}
+```
+
+运行：
+
+```bash
+npm run build --workspace=@earendil-works/pi-agent-core
+npm run test --workspace=@earendil-works/pi-agent-core
+```
+
+`--workspace` 可以按包名或目录选择 workspace。
+
+根 `package.json` 的脚本可以组合多个包：
+
+```json
+{
+  "scripts": {
+    "build": "cd packages/telemetry && npm run build && cd ../schema && npm run build ...",
+    "check": "node scripts/biome-check.mjs --write && npm run check:pinned-deps && tsc --noEmit"
+  }
+}
+```
+
+实际顺序比这里展示的长，完整顺序应从根清单读取，不要凭记忆复制。
+
+## dependencies、devDependencies、peerDependencies
+
+- `dependencies`：运行时需要的包。发布后用户安装时会一起安装。
+- `devDependencies`：开发、测试、构建使用，不随运行时自动安装到用户项目。
+- `peerDependencies`：要求宿主项目提供的包，常用于插件或框架适配。
+
+判断一个 import 应写进哪个字段：
+
+| 代码位置 | 通常字段 |
+|---|---|
+| `src/` 运行时代码 | `dependencies` |
+| `test/`、构建脚本 | `devDependencies` |
+| 由宿主提供的框架 | `peerDependencies` |
+
+Pi 有 `check:runtime-deps`，会检查源码是否导入了未声明的运行时依赖。它不会因为“本地恰好装过”就放行。
+
+## bin 与入口
+
+CLI 包的 `package.json` 可能包含：
+
+```json
+{
+  "bin": {
+    "pi": "dist/bundle/cli.js"
+  }
+}
+```
+
+安装后，npm 在 `node_modules/.bin/pi` 创建可执行入口。用户运行 `pi` 时实际执行 `dist/bundle/cli.js`。
+
+库包通常有：
+
+```json
+{
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
+```
+
+- `main`：传统 Node 解析入口。
+- `types`：TypeScript 声明文件。
+- `exports`：现代条件导出，决定哪些子路径可以被导入。
+
+如果 `exports` 没有暴露某个子路径，即使 `dist/` 里有对应文件，也不能保证它是公共 API。
+
+## 锁定文件
+
+`package-lock.json` 记录每个依赖的实际版本、下载地址和完整性哈希。不要手工编辑它。
+
+修改依赖元数据后，仓库要求：
+
+```bash
+npm install --package-lock-only --ignore-scripts
+```
+
+这会更新锁文件，但不执行安装脚本。
+
+## 常见错误
+
+### 在子目录直接 npm install
+
+在 workspace 子目录运行安装，可能生成局部 `node_modules` 和锁文件，破坏统一依赖树。优先在仓库根目录安装。
+
+### 把本地路径当公共导入
+
+```ts
+import { Agent } from "../../agent/src/index.ts";
+```
+
+这种写法绕过包边界，也让构建顺序和发布入口失效。包之间应通过包名和导出的公共 API 连接。
+
+### 把 devDependency 用于生产代码
+
+本地能用不代表发布后能用。发布包不会安装 `devDependencies`。`check:runtime-deps` 会阻止这类错误。
+
+## 实验
+
+1. 打印根 workspace 名称：
+
+```bash
+node -e 'const p=require("./package.json"); console.log(p.workspaces)'
+```
+
+2. 查看某个包导出的入口：
+
+```bash
+node -e 'const p=require("./packages/agent/package.json"); console.log(p.exports)'
+```
+
+3. 只构建一个包：
+
+```bash
+npm run build --workspace=@earendil-works/pi-agent-core
+```
+
+## 自测
+
+1. `private: true` 和 `workspaces` 分别解决什么问题？
+2. 为什么内部依赖也要写精确版本？
+3. `dependencies` 与 `devDependencies` 的边界是什么？
+4. 为什么不能从另一个包的 `src/` 直接相对导入？
+5. 锁文件为什么不能手工改？
+
+## 下一章
+
+下一章进入 TypeScript 项目配置，解释 `tsconfig`、类型检查和构建产物的区别。

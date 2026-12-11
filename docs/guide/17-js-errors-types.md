@@ -1,0 +1,286 @@
+# 第 17 章 错误、类型与边界校验
+
+## 本章目标
+
+理解 JavaScript 的动态类型、`Error`、同步与异步错误、错误传播和边界校验。你不需要一开始就记住所有类型，但必须能判断“这里可能是什么值，失败时会发生什么”。
+
+## JavaScript 的值有类型，变量没有
+
+```js
+let value = "hello"; // 现在是字符串
+value = 42;          // 现在是数字
+value = { ok: true }; // 现在是对象
+```
+
+变量本身不固定类型。函数参数、返回值、对象字段也一样，除非 TypeScript 静态检查帮你约束。
+
+```js
+function add(a, b) {
+  return a + b;
+}
+
+add(1, 2);       // 3
+add("1", "2");   // "12"
+add(1, "2");     // "12"
+```
+
+这是 Pi 使用 TypeScript 的原因之一：在开发阶段发现类型错误，而不是等运行到用户现场才出错。
+
+## 常见类型判断
+
+```js
+typeof "text";          // "string"
+typeof 1;               // "number"
+typeof true;            // "boolean"
+typeof undefined;       // "undefined"
+typeof 1n;              // "bigint"
+typeof Symbol();        // "symbol"
+typeof function () {};  // "function"
+typeof {};              // "object"
+typeof null;            // "object"（历史遗留）
+Array.isArray([]);      // true
+```
+
+`null` 的 `typeof` 结果不可靠。判断 `null` 要直接比较：
+
+```js
+value === null;
+value === undefined;
+value == null; // 同时匹配 null 和 undefined，不推荐在大项目中混用
+```
+
+## 不要用真值判断代替类型校验
+
+```js
+if (value) {
+  // value 不是空字符串、0、false、null、undefined 或 NaN
+}
+```
+
+这个条件无法区分 `0` 和 `undefined`。如果 `0` 是合法值，应该显式判断：
+
+```js
+if (value !== undefined) {
+  // 包括 0 和空字符串
+}
+```
+
+输入来自文件、网络、命令行或扩展时，都属于不可信边界。不能因为“正常情况下应该有值”就跳过校验。
+
+## `Error` 对象
+
+```js
+const error = new Error("读取配置失败");
+console.log(error.message); // 读取配置失败
+console.log(error.name);    // Error
+console.log(error.stack);   // 创建错误时的调用栈
+```
+
+抛出错误：
+
+```js
+function parsePort(text) {
+  const port = Number(text);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`端口不合法: ${text}`);
+  }
+  return port;
+}
+```
+
+`throw` 可以抛出任意值，但不建议抛出字符串或普通对象。`Error` 带调用栈，便于定位。
+
+## 自定义错误类型
+
+```js
+class ConfigError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = "ConfigError";
+  }
+}
+
+try {
+  throw new ConfigError("缺少 API key");
+} catch (error) {
+  if (error instanceof ConfigError) {
+    console.error("配置问题", error.message);
+  } else {
+    throw error;
+  }
+}
+```
+
+自定义错误适合调用方需要区分失败种类的情况。仅用于展示消息时，普通 `Error` 通常够用。
+
+## 未知错误
+
+JavaScript 中 `catch` 捕获到的值不一定是 `Error`：
+
+```js
+try {
+  throw "字符串错误";
+} catch (error) {
+  console.log(error); // "字符串错误"
+}
+```
+
+TypeScript 中安全的处理方式是把 `error` 当作 `unknown`：
+
+```ts
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+```
+
+不要写 `catch (error: Error)` 然后直接读取 `error.message`。运行时的值可能不符合假设。
+
+## `cause` 保留原始错误
+
+```js
+try {
+  await readFile(path, "utf8");
+} catch (error) {
+  throw new Error(`无法读取 ${path}`, { cause: error });
+}
+```
+
+外层错误提供业务上下文，`cause` 保留底层错误。打印时很多运行时和日志工具会展示错误链。
+
+## `finally` 做清理
+
+```js
+const handle = await open("data.txt", "r");
+try {
+  return await handle.readFile("utf8");
+} finally {
+  await handle.close();
+}
+```
+
+`finally` 无论成功、失败还是提前 `return` 都会执行。适合关闭文件、释放锁、停止子进程、移除事件监听器。
+
+注意：`finally` 中如果 `return`，会覆盖之前的返回值或错误。一般只在清理逻辑中写 `await`，不要写 `return`。
+
+## 异步错误
+
+```js
+async function run() {
+  throw new Error("异步失败");
+}
+
+run(); // 产生 rejected Promise
+```
+
+未处理的异步错误可能表现为：
+
+- Node 进程打印 `unhandledRejection`。
+- 未来的 Node 版本按配置终止进程。
+- 测试框架报告失败。
+- 在某些事件回调中静默丢失。
+
+以下写法的问题：
+
+```js
+run();
+```
+
+应该等待或捕获：
+
+```js
+await run();
+```
+
+或者在确实不等待的入口处：
+
+```js
+void run().catch((error) => {
+  console.error(error);
+});
+```
+
+`void` 只是明确表示忽略 Promise 返回值，不是捕获错误。
+
+## 错误边界
+
+错误边界是“这一层负责把异常转换成安全结果”的位置。典型边界：
+
+- CLI 参数解析。
+- HTTP 请求处理。
+- JSON 文件读取。
+- 工具执行。
+- 扩展加载。
+- Provider 流结束。
+
+例如工具执行：
+
+```ts
+try {
+  const result = await tool.execute(args, signal);
+  return { content: result.content, isError: false };
+} catch (error) {
+  return {
+    content: [{ type: "text", text: errorMessage(error) }],
+    isError: true,
+  };
+}
+```
+
+工具抛错被转换成模型可见的 `isError: true` tool result。这样 Agent Loop 不用因为单个工具失败而中断，模型能看到失败信息并决定下一步。
+
+```mermaid
+flowchart LR
+    Throw["工具抛出错误"] --> Catch["工具执行边界 catch"]
+    Catch --> Result["toolResult<br/>isError = true"]
+    Result --> Model["模型看到失败信息"]
+    Model --> Next["决定重试、换参数或停止"]
+```
+
+阅读 `packages/agent/src/agent-loop.ts` 中的工具执行部分，观察这一转换发生在哪一层。
+
+## 错误信息写给谁
+
+不同读者需要不同信息：
+
+- 用户：下一步能做什么。
+- 开发者：哪个文件、哪个参数、哪个 Provider。
+- 模型：工具失败的稳定描述，便于决定是否重试。
+
+不要只写“出错了”。但也不要把密钥、完整请求体或敏感文件内容放进错误消息。
+
+## 实验：错误链
+
+```js
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error("JSON 格式错误", { cause: error });
+  }
+}
+
+try {
+  parseJson("{bad json}");
+} catch (error) {
+  console.error(error.message);
+  console.error("原因:", error.cause?.message);
+  console.error("栈:", error.stack);
+}
+```
+
+## 自测
+
+1. `typeof null` 是什么？为什么不能依赖它判断空值？
+2. `catch` 中为什么不能假定 `error` 一定有 `message`？
+3. `finally` 适合做什么？
+4. 工具执行为什么要把异常转换成 tool result？
+5. 什么情况下应该让错误继续向上抛出？
+
+## TypeScript 的作用
+
+TypeScript 在代码运行前检查可能的类型错误，但不能替代运行时校验。来自 JSON、HTTP、CLI、扩展和模型输出的数据仍然必须检查。第 19 章会系统讲 TypeScript 类型语法。
+
+下一章：[第 18 章 类、this 与对象建模](18-js-classes-this.md)。

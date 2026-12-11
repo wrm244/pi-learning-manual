@@ -1,0 +1,325 @@
+# 第 40 章 LLM、Token 与消息
+
+## 本章目标
+
+建立调用大语言模型（Large Language Model，LLM）的正确心智模型。读完后，你应该能回答：
+
+- 为什么模型“不记得”上一轮对话？
+- 一条请求到底由哪些部分组成？
+- Token 和上下文窗口是什么关系？
+- `system`、`user`、`assistant`、`toolResult` 分别表示什么？
+- `stopReason` 和 `usage` 为什么必须保存？
+
+这一章不要求模型账号。所有例子都可以用类型、JSON 和本地计算来理解。
+
+## 模型是一个无状态函数
+
+从程序角度看，聊天模型近似于：
+
+```mermaid
+flowchart LR
+    ModelName["模型名"] --> Model["LLM"]
+    System["系统提示"] --> Model
+    Messages["消息数组"] --> Model
+    Tools["工具声明"] --> Model
+    Params["采样参数"] --> Model
+    Model --> Output["输出消息"]
+```
+
+它不会自动读取你上一次请求的变量，也不会在服务端替你维护一段永远有效的对话。所谓“连续聊天”，是客户端每次都把历史消息重新发送给模型。
+
+```mermaid
+flowchart TD
+    R1["第 1 次请求<br/>[用户: 我叫小林]"] --> A1["模型回答<br/>你好，小林"]
+    A1 --> Build["客户端重新组装历史"]
+    Build --> R2["第 2 次请求<br/>[用户: 我叫小林, 助手: 你好，小林, 用户: 我叫什么？]"]
+    R2 --> A2["模型可以回答<br/>你叫小林"]
+```
+
+第二次请求包含第一次的内容，模型才可能回答“小林”。Pi 的 Session 文件正是保存这条历史，之后的 Agent Loop 再把它组装成下一次请求。
+
+## Token 不是字符
+
+模型把输入切成 Token。一个 Token 通常是一个词的一部分、一个常见词、一个标点，也可能是一个汉字或一段字节。不同模型的切分方式不同，所以不能简单地用“一个汉字等于几个 Token”做跨模型承诺。
+
+可以先用字符数做粗略预算，但真正限制必须看模型的 tokenizer 或 Provider 返回的 `usage`。不要把估算值当精确值。
+
+```js
+function roughTokenBudget(text) {
+  return Math.ceil(text.length / 3);
+}
+
+console.log(roughTokenBudget("读取 package.json 并解释依赖"));
+```
+
+这个函数只表达“文本越长，预算越大”。真实请求还包含系统提示、工具 JSON Schema、图片、历史消息和输出预留。
+
+## 上下文窗口
+
+模型有一个最大上下文窗口（context window），通常同时约束输入和输出。Pi 的模型定义中有两个字段：
+
+```ts
+interface Model {
+  contextWindow: number;
+  maxTokens: number;
+}
+```
+
+- `contextWindow`：这个模型一次请求大致能容纳的总 Token 上限。
+- `maxTokens`：本次生成最多允许输出多少 Token。
+
+输入已经很长时，必须给输出留空间，还要给工具定义和历史消息留空间。只比较“最后一次用户输入”没有意义。
+
+当请求超过窗口时，Provider 一般返回错误。Pi 把这类错误交给上层识别，并可能触发 Compaction，而不是简单地把历史删掉。
+
+## 四种 LLM 消息
+
+`packages/ai/src/types.ts` 的核心定义是：
+
+```ts
+type Message =
+  | SystemMessage
+  | UserMessage
+  | AssistantMessage
+  | ToolResultMessage;
+```
+
+### `system`
+
+系统消息放相对稳定的指令、工作目录、工具说明和技能索引。它不是用户这一轮说的话，但对模型行为影响很大。
+
+```ts
+{
+  role: "system",
+  content: "你是一个代码助手。修改文件后运行检查。",
+  timestamp: Date.now()
+}
+```
+
+Pi 的系统消息还支持按名称组织 `sections`，以及通过 `toolsAdded` 和 `toolsRemoved` 描述工具变化。这样长会话中修改提示词或工具集时，不需要改写已保存的历史。
+
+### `user`
+
+用户输入。内容可以是字符串，也可以是文本和图片块：
+
+```ts
+{
+  role: "user",
+  content: [
+    { type: "text", text: "这张图里有什么？" },
+    { type: "image", data: base64Data, mimeType: "image/png" }
+  ],
+  timestamp: Date.now()
+}
+```
+
+图片数据通常是 base64。它也会占用请求体积和模型上下文。
+
+### `assistant`
+
+模型生成的回复，不只有一段字符串。Pi 的 `AssistantMessage` 可以包含多个有序内容块：
+
+```ts
+{
+  role: "assistant",
+  content: [
+    { type: "thinking", thinking: "先查看项目结构。" },
+    { type: "text", text: "我来读取文件。" },
+    {
+      type: "toolCall",
+      id: "call_01",
+      name: "read",
+      arguments: { path: "package.json" }
+    }
+  ],
+  api: "anthropic-messages",
+  provider: "anthropic",
+  model: "claude-sonnet-4-5",
+  usage: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 1280, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  stopReason: "toolUse",
+  timestamp: Date.now()
+}
+```
+
+字段很多，但各有用途：
+
+- `content`：模型实际产出的文本、思考或工具调用。
+- `api`、`provider`、`model`：知道是哪条协议和哪个模型生成的。
+- `usage`：Token 和成本核算。
+- `stopReason`：这一轮为什么结束。
+- `errorMessage`：失败时的人类可读原因。
+- `timestamp`：消息开始时间，单位是毫秒。
+- `durationMs`：流式响应完整结束后记录的耗时，可能不存在。
+
+### `toolResult`
+
+工具执行结果必须作为一条新消息回填给模型：
+
+```ts
+{
+  role: "toolResult",
+  toolCallId: "call_01",
+  toolName: "read",
+  content: [{ type: "text", text: "{\"name\":\"pi\"}" }],
+  isError: false,
+  timestamp: Date.now()
+}
+```
+
+`toolCallId` 必须和模型发起的调用对应。模型可能一次给出多个工具调用，结果顺序可以被打乱，但标识不能混。
+
+## 一轮回复的七种常见 StopReason
+
+`packages/ai/src/types.ts` 定义：
+
+```ts
+type StopReason =
+  | "pending"
+  | "stop"
+  | "length"
+  | "toolUse"
+  | "error"
+  | "aborted"
+  | "deferred";
+```
+
+- `pending`：仍在生成，通常只出现在流式中间态。
+- `stop`：模型自然结束。
+- `length`：达到输出上限，回复可能被截断。
+- `toolUse`：模型请求调用工具。它不代表工具已经执行。
+- `error`：请求或解析失败。
+- `aborted`：被取消。
+- `deferred`：Provider 返回了稍后可获取的延迟结果。
+
+初学者最容易混淆 `toolUse`。它的意思是“模型要求宿主执行工具”，不是“工具成功返回”。真正执行发生在 Agent Loop 里。
+
+## Usage 和成本
+
+`Usage` 记录：
+
+```ts
+interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+}
+```
+
+并不是每个 Provider 都报告完全相同的细分项。`cacheRead`、`cacheWrite` 可能为零；`reasoning` 是 `output` 的子集，不是额外 Token。
+
+预算时至少要记住：
+
+```text
+账单 ≈ 输入 Token 价格 + 输出 Token 价格 + 缓存读写价格
+```
+
+具体价格由模型目录和 Provider 决定。不要把某个模型的单价写死在业务逻辑里。
+
+## 请求是“完整快照”
+
+假设用户先说“列出文件”，模型调用 `ls`，得到结果，再回答。下一次请求中的消息不是只有最后一条：
+
+```mermaid
+flowchart TD
+    System["system: 工作规则"] --> User["user: 列出文件"]
+    User --> Call["assistant: toolCall ls"]
+    Call --> Result["toolResult: src / test / package.json"]
+    Result --> Final["assistant: 当前目录有这些文件……"]
+    Final --> Next["下一次请求仍携带完整快照"]
+```
+
+这就是为什么：
+
+- 删除历史会影响模型记忆。
+- 工具结果必须保存，否则下一轮模型不知道自己拿到了什么。
+- Compaction 不能删除原始 Session 记录，只能改变“这次发给模型的内容”。
+
+## 一个最小的本地消息检查器
+
+不需要调用模型，也能练习消息结构：
+
+```js
+function validateTranscript(messages) {
+  const callIds = new Set();
+
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      for (const block of message.content) {
+        if (block.type === "toolCall") {
+          if (callIds.has(block.id)) {
+            throw new Error(`重复的 toolCallId: ${block.id}`);
+          }
+          callIds.add(block.id);
+        }
+      }
+    }
+
+    if (message.role === "toolResult" && !callIds.has(message.toolCallId)) {
+      throw new Error(`没有对应调用的 toolResult: ${message.toolCallId}`);
+    }
+  }
+
+  return true;
+}
+```
+
+把消息数组改成缺少结果、重复调用、错误 ID 的情况，观察报错。这个小检查器不依赖 Pi，但揭示了真实运行时的关键不变量。
+
+## 常见误解
+
+1. **“模型记得聊天内容。”**  
+   不对。每次请求由客户端重新发送上下文。
+
+2. **“Token 就是字数。”**  
+   不对。Token 是模型使用的切分单位，不同模型不同。
+
+3. **“`toolUse` 说明工具成功了。”**  
+   不对。它只说明模型请求使用工具。
+
+4. **“上下文窗口只限制用户输入。”**  
+   不对。系统提示、历史、工具定义和输出都占预算。
+
+5. **“成本只按输出计算。”**  
+   不对。输入、输出和缓存策略都可能计费。
+
+## 源码定位
+
+```text
+packages/ai/src/types.ts
+  Message
+  SystemMessage
+  UserMessage
+  AssistantMessage
+  ToolResultMessage
+  Usage
+  StopReason
+  Model
+```
+
+在项目中搜索符号比记行号可靠：
+
+```bash
+rg -n "export type Message|export type StopReason|interface Usage" packages/ai/src/types.ts
+```
+
+## 自测
+
+1. 为什么“连续聊天”仍然每次都要发送历史？
+2. `contextWindow` 和 `maxTokens` 分别约束什么？
+3. `assistant.content` 中可能同时有文本和工具调用吗？
+4. `toolUse` 与工具执行成功有什么区别？
+5. 为什么保存 `usage` 和 `stopReason` 对调试很重要？
+6. 发生 `length` 时，直接重试可能有什么风险？
+
+## 下一章
+
+[第 41 章 Tool Calling](41-tool-calling.md) 会把 `toolCall` 展开成完整协议：模型如何描述调用、宿主如何校验参数、结果如何回填。
