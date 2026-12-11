@@ -1,5 +1,38 @@
 <script setup lang="ts">
-import { withBase } from "vitepress";
+import { computed } from "vue";
+import { useData, withBase } from "vitepress";
+
+const { theme } = useData();
+
+interface ChapterItem {
+  text: string;
+  link: string;
+}
+
+interface ChapterGroup {
+  text: string;
+  items: ChapterItem[];
+}
+
+const chapters = computed<ChapterGroup[]>(() => {
+  const sidebar = theme.value.sidebar;
+
+  if (!Array.isArray(sidebar)) {
+    return [];
+  }
+
+  return (sidebar as { text: string; items?: ChapterItem[] }[])
+    .map((group) => ({
+      text: group.text,
+      // 「手册首页」不是章节，不放进目录
+      items: (group.items ?? []).filter((item) => Boolean(item.link) && item.link !== "/")
+    }))
+    .filter((group) => group.items.length > 0);
+});
+
+const chapterCount = computed(() =>
+  chapters.value.reduce((total, group) => total + group.items.length, 0)
+);
 
 const phases = [
   {
@@ -323,6 +356,36 @@ const method = [
               <span>{{ entry.description }}</span>
             </span>
           </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="index-section" aria-labelledby="index-title">
+      <div class="section-inner">
+        <header class="section-head entry-head">
+          <div>
+            <p class="section-label">全部章节</p>
+            <h2 id="index-title">{{ chapterCount }} 章目录</h2>
+          </div>
+          <p class="section-note">
+            手机上也可以直接展开这里；进入任意一章后，用页面左上角的「目录」
+            或右上角的菜单继续跳转。
+          </p>
+        </header>
+
+        <div class="index-groups">
+          <section
+            v-for="group in chapters"
+            :key="group.text"
+            class="index-group"
+          >
+            <h3>{{ group.text }}</h3>
+            <ol>
+              <li v-for="item in group.items" :key="item.link">
+                <a :href="withBase(item.link)">{{ item.text }}</a>
+              </li>
+            </ol>
+          </section>
         </div>
       </div>
     </section>
@@ -1450,6 +1513,74 @@ const method = [
   .entry-grid a,
   .start-layout > a {
     transition: none;
+  }
+}
+
+.index-section {
+  padding-block: 0 clamp(74px, 8vw, 112px);
+}
+
+.index-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+}
+
+.index-group {
+  padding: 22px;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.index-group h3 {
+  margin: 0 0 12px;
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.index-group ol {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.index-group a {
+  display: block;
+  padding: 5px 0;
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+.index-group a:hover,
+.index-group a:focus-visible {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1080px) {
+  .index-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .index-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .index-group {
+    padding: 18px 0 18px 14px;
   }
 }
 </style>

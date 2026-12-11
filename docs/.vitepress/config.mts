@@ -1,10 +1,8 @@
 import { defineConfig } from "vitepress";
-import { withMermaid } from "vitepress-plugin-mermaid";
 
 const guide = (file: string) => `/guide/${file}`;
 
-export default withMermaid(
-  defineConfig({
+export default defineConfig({
     lang: "zh-CN",
     title: "Pi 学习手册",
     description: "从 JavaScript 小白到 Agent 开发者的系统学习手册",
@@ -41,7 +39,28 @@ export default withMermaid(
       ]
     ],
     markdown: {
-      lineNumbers: true
+      lineNumbers: true,
+      config(md) {
+        const defaultFence =
+          md.renderer.rules.fence ??
+          ((tokens, idx, options, env, self) =>
+            self.renderToken(tokens, idx, options));
+
+        md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+          const token = tokens[idx];
+          const language = token.info.trim();
+
+          // 图表演染交给 <Mermaid> 组件按需加载，只有真正含图的页面才会
+          // 下载 mermaid（之前每个页面都会预加载 1.7MB 的图表代码）。
+          if (language === "mermaid" || language === "mmd") {
+            return `<Mermaid graph="${encodeURIComponent(
+              token.content
+            )}" id="mermaid-${idx}"></Mermaid>`;
+          }
+
+          return defaultFence(tokens, idx, options, env, self);
+        };
+      }
     },
     themeConfig: {
       logo: "/pi-mark.svg",
@@ -232,18 +251,5 @@ export default withMermaid(
         message: "基于 Pi 源码与公开文档整理",
         copyright: "用于学习与工程参考"
       }
-    },
-    mermaid: {
-      theme: "base",
-      themeVariables: {
-        primaryColor: "#eef2ff",
-        primaryTextColor: "#1e1b4b",
-        primaryBorderColor: "#818cf8",
-        lineColor: "#6366f1",
-        secondaryColor: "#fff7ed",
-        tertiaryColor: "#f8fafc",
-        fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif"
-      }
     }
-  })
-);
+});
