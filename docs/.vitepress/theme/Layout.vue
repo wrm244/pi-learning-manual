@@ -1,12 +1,99 @@
 <script setup lang="ts">
 import { useRoute } from "vitepress";
 import DefaultTheme from "vitepress/theme";
-import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import DocsDirectory from "./components/DocsDirectory.vue";
-
 const { Layout } = DefaultTheme;
 const route = useRoute();
 
+
+/* ---- 阅读进度 ---------------------------------------------------------- */
+
+const progress = ref(0);
+let scrollTicking = false;
+
+function updateProgress(): void {
+  scrollTicking = false;
+  const max = document.documentElement.scrollHeight - window.innerHeight;
+  progress.value = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+}
+
+function onScroll(): void {
+  if (scrollTicking) return;
+  scrollTicking = true;
+  requestAnimationFrame(updateProgress);
+}
+
+/* ---- 本章目标：勾选状态保存在浏览器里 ---------------------------------- */
+
+const GOAL_STORAGE_KEY = "pi-manual:goals";
+const LAST_CHAPTER_KEY = "pi-manual:last-chapter";
+
+type GoalMap = Record<string, boolean>;
+
+function loadGoals(): GoalMap {
+  try {
+    return JSON.parse(localStorage.getItem(GOAL_STORAGE_KEY) ?? "{}") as GoalMap;
+  } catch {
+    return {};
+  }
+}
+
+function saveGoals(goals: GoalMap): void {
+  try {
+    localStorage.setItem(GOAL_STORAGE_KEY, JSON.stringify(goals));
+  } catch {
+    // 隐私模式下 localStorage 不可写：勾选只在本次会话内有效。
+  }
+}
+
+/* ---- 记住上次读到的章节，首页直接续读 ---------------------------------- */
+function rememberChapter(): void {
+  if (!route.path.startsWith("/guide/") || route.path === "/guide/") return;
+  const title =
+    document.querySelector(".chapter-title")?.textContent?.trim() ??
+    document.title.replace(/\s*\|\s*Pi Agent 学习手册$/, "");
+  if (!title) return;
+  try {
+    localStorage.setItem(
+      LAST_CHAPTER_KEY,
+      JSON.stringify({ path: route.path, title })
+    );
+  } catch {
+    // 隐私模式下不记录，不影响阅读。
+  }
+}
+
+function setupGoalChecks(): void {
+  const goals = loadGoals();
+
+  document.querySelectorAll<HTMLLIElement>(".study--goal li").forEach((item, index) => {
+    const key = `${location.pathname}#${index}`;
+    if (item.querySelector(".goal-check")) return;
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "goal-check";
+    check.checked = goals[key] === true;
+    check.setAttribute("aria-label", `已完成：${item.textContent?.trim() ?? ""}`);
+    item.classList.toggle("is-done", check.checked);
+    item.prepend(check);
+
+    const toggle = (): void => {
+      const latest = loadGoals();
+      if (check.checked) latest[key] = true;
+      else delete latest[key];
+      saveGoals(latest);
+      item.classList.toggle("is-done", check.checked);
+    };
+
+    check.addEventListener("change", toggle);
+    item.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement;
+      if (target === check || target.closest("a")) return;
+      check.click();
+    });
+  });
+}
 let sidebarObserver: MutationObserver | null = null;
 
 function scrollActiveItemIntoView(): void {
@@ -48,12 +135,29 @@ function revealActiveSidebarItem(delay = 0): void {
   });
 }
 
-watch(() => route.path, () => revealActiveSidebarItem(), {
-  immediate: true,
-  flush: "post"
-});
+watch(
+  () => route.path,
+  () => {
+    revealActiveSidebarItem();
+    // 换页后正文才渲染完，下一帧再接管进度条和目标清单。
+    void nextTick(() => {
+      requestAnimationFrame(() => {
+        updateProgress();
+        setupGoalChecks();
+        rememberChapter();
+      });
+    });
+  },
+  { flush: "post" }
+);
 
 onMounted(() => {
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll, { passive: true });
+  revealActiveSidebarItem();
+  updateProgress();
+  setupGoalChecks();
+  rememberChapter();
   const sidebar = document.querySelector<HTMLElement>(".VPSidebar");
 
   if (!sidebar || typeof MutationObserver === "undefined") {
@@ -77,6 +181,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("scroll", onScroll);
+  window.removeEventListener("resize", onScroll);
   sidebarObserver?.disconnect();
   sidebarObserver = null;
 });
@@ -84,6 +190,13 @@ onBeforeUnmount(() => {
 
 <template>
   <Layout>
+    <template #layout-top>
+      <div
+        class="reading-progress"
+        :style="{ transform: `scaleX(${progress})` }"
+        aria-hidden="true"
+      ></div>
+    </template>
     <template #nav-screen-content-after>
       <div class="nav-screen-directory">
         <p class="nav-screen-directory-label">章节目录</p>
@@ -103,10 +216,9 @@ onBeforeUnmount(() => {
 .nav-screen-directory-label {
   margin: 0 0 6px;
   padding: 0 10px;
-  color: var(--vp-c-text-3);
-  font-family: var(--vp-font-family-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--faint);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 </style>

@@ -1,11 +1,12 @@
 import { defineConfig } from "vitepress";
+import { studySections } from "./markdown/study-sections";
 
 const guide = (file: string) => `/guide/${file}`;
 
 export default defineConfig({
     lang: "zh-CN",
-    title: "Pi 学习手册",
-    description: "从 JavaScript 小白到 Agent 开发者的系统学习手册",
+    title: "Pi Agent 学习手册",
+    description: "从 JavaScript 到 Agent 运行时的系统学习手册",
     base: "/pi-learning-manual/",
     cleanUrls: true,
     lastUpdated: true,
@@ -16,7 +17,7 @@ export default defineConfig({
         {
           name: "theme-color",
           media: "(prefers-color-scheme: light)",
-          content: "#f2f3ee"
+          content: "#f6f7f9"
         }
       ],
       [
@@ -24,12 +25,12 @@ export default defineConfig({
         {
           name: "theme-color",
           media: "(prefers-color-scheme: dark)",
-          content: "#090d14"
+          content: "#0f1217"
         }
       ],
       ["meta", { name: "color-scheme", content: "light dark" }],
       ["meta", { property: "og:type", content: "website" }],
-      ["meta", { property: "og:title", content: "Pi 学习手册" }],
+      ["meta", { property: "og:title", content: "Pi Agent 学习手册" }],
       [
         "meta",
         {
@@ -40,7 +41,10 @@ export default defineConfig({
     ],
     markdown: {
       lineNumbers: true,
+      theme: { light: "github-light-default", dark: "github-dark-default" },
       config(md) {
+        studySections(md);
+
         const defaultFence =
           md.renderer.rules.fence ??
           ((tokens, idx, options, env, self) =>
@@ -64,7 +68,7 @@ export default defineConfig({
     },
     themeConfig: {
       logo: "/pi-mark.svg",
-      siteTitle: "Pi 学习手册",
+      siteTitle: "Pi Agent 学习手册",
       nav: [
         { text: "开始", link: guide("00-roadmap") },
         { text: "源码地图", link: guide("86-source-reading-map") },

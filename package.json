@@ -11,6 +11,8 @@
     "check": "node scripts/check-docs.mjs"
   },
   "devDependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
     "mermaid": "11.17.2",
     "vitepress": "1.6.4"
   }
